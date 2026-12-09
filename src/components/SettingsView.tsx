@@ -79,7 +79,10 @@ const THEME_OPTIONS: readonly { value: ThemeMode; label: string }[] = [
 type HotkeyField = "hotkey_translate" | "hotkey_toggle";
 
 function formatKeyEventToShortcut(
-  event: Pick<globalThis.KeyboardEvent, "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">
+  event: Pick<
+    globalThis.KeyboardEvent,
+    "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"
+  >
 ): string | null {
   const ignoredKeys = new Set([
     "Control",
@@ -101,8 +104,14 @@ function formatKeyEventToShortcut(
 
   if (parts.length === 0) return null;
 
+  // On macOS, holding Option (Alt) transforms event.key into diacritics/symbols (e.g. Option+D -> "∂").
+  // Prefer physical Key*/Digit* from event.code so recorded shortcuts stay portable (e.g. Alt+D).
   let mainKey = event.key;
-  if (mainKey === " ") {
+  if (/^Key[A-Z]$/.test(event.code)) {
+    mainKey = event.code.slice(3);
+  } else if (/^Digit[0-9]$/.test(event.code)) {
+    mainKey = event.code.slice(5);
+  } else if (mainKey === " ") {
     mainKey = "Space";
   } else if (mainKey.length === 1) {
     mainKey = mainKey.toUpperCase();

@@ -15,8 +15,12 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, Position, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, Position, State, WebviewWindow, WindowEvent,
 };
+#[cfg(target_os = "macos")]
+use tauri::{menu::Submenu, ActivationPolicy, LogicalPosition, RunEvent};
+#[cfg(not(target_os = "macos"))]
+use tauri::PhysicalPosition;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::config::{
@@ -378,6 +382,15 @@ fn apply_trigger_no_activate(win: &WebviewWindow) {
     if let Ok(hwnd) = win.hwnd() {
         selection::apply_no_activate_style(hwnd.0 as isize);
     }
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            if let Ok(ns_win) = w.ns_window() {
+                selection::apply_no_activate_style(ns_win as isize);
+            }
+        });
+    }
 }
 
 fn show_trigger_no_activate(win: &WebviewWindow) {
@@ -388,6 +401,19 @@ fn show_trigger_no_activate(win: &WebviewWindow) {
         selection::show_window_no_activate(hwnd_isize);
         return;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            if let Ok(ns_win) = w.ns_window() {
+                let ptr = ns_win as isize;
+                selection::apply_no_activate_style(ptr);
+                selection::show_window_no_activate(ptr);
+            }
+        });
+        return;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     let _ = win.show();
 }
 
@@ -396,7 +422,57 @@ fn hide_trigger_win32_and_tauri(win: &WebviewWindow) {
     if let Ok(hwnd) = win.hwnd() {
         selection::hide_window_no_activate(hwnd.0 as isize);
     }
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            if let Ok(ns_win) = w.ns_window() {
+                selection::hide_window_no_activate(ns_win as isize);
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
     let _ = win.hide();
+}
+
+#[cfg(target_os = "macos")]
+fn activate_main_window_macos(win: &WebviewWindow) {
+    let _ = win.run_on_main_thread(move || {
+        selection::activate_app_macos();
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn setup_macos_app_menu(app: &tauri::App) -> tauri::Result<()> {
+    let app_submenu = Submenu::with_items(
+        app,
+        "Gloss",
+        true,
+        &[
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let edit_submenu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let menu = Menu::with_items(app, &[&app_submenu, &edit_submenu])?;
+    app.set_menu(menu)?;
+    Ok(())
 }
 
 fn cancel_and_hide_trigger(app: &AppHandle) {
@@ -418,23 +494,46 @@ fn show_trigger_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
         return;
     };
 
-    let scale = trigger.scale_factor().unwrap_or(1.0);
-    let (width, height) = match trigger.outer_size() {
-        Ok(size) if size.width > 0 && size.height > 0 => (size.width as i32, size.height as i32),
-        _ => {
-            let s = (TRIGGER_DEFAULT_SIZE * scale).round() as i32;
-            (s.max(40), s.max(40))
-        }
-    };
+    #[cfg(target_os = "macos")]
+    {
+        let scale = trigger.scale_factor().unwrap_or(2.0);
+        let (width, height) = match trigger.outer_size() {
+            Ok(size) if size.width > 0 && size.height > 0 => (
+                (f64::from(size.width) / scale).round() as i32,
+                (f64::from(size.height) / scale).round() as i32,
+            ),
+            _ => (TRIGGER_DEFAULT_SIZE as i32, TRIGGER_DEFAULT_SIZE as i32),
+        };
+        let (px, py) =
+            selection::clamp_window_to_monitor(cursor_x + 12, cursor_y - 42, width, height);
+        apply_trigger_no_activate(&trigger);
+        let _ = trigger.set_position(Position::Logical(LogicalPosition::new(
+            f64::from(px),
+            f64::from(py),
+        )));
+        show_trigger_no_activate(&trigger);
+    }
 
-    let offset_x = (12.0 * scale).round() as i32;
-    let offset_y = (42.0 * scale).round() as i32;
-    let (px, py) =
-        selection::clamp_window_to_monitor(cursor_x + offset_x, cursor_y - offset_y, width, height);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let scale = trigger.scale_factor().unwrap_or(1.0);
+        let (width, height) = match trigger.outer_size() {
+            Ok(size) if size.width > 0 && size.height > 0 => (size.width as i32, size.height as i32),
+            _ => {
+                let s = (TRIGGER_DEFAULT_SIZE * scale).round() as i32;
+                (s.max(40), s.max(40))
+            }
+        };
 
-    apply_trigger_no_activate(&trigger);
-    let _ = trigger.set_position(Position::Physical(PhysicalPosition::new(px, py)));
-    show_trigger_no_activate(&trigger);
+        let offset_x = (12.0 * scale).round() as i32;
+        let offset_y = (42.0 * scale).round() as i32;
+        let (px, py) =
+            selection::clamp_window_to_monitor(cursor_x + offset_x, cursor_y - offset_y, width, height);
+
+        apply_trigger_no_activate(&trigger);
+        let _ = trigger.set_position(Position::Physical(PhysicalPosition::new(px, py)));
+        show_trigger_no_activate(&trigger);
+    }
 
     if let Some(state) = app.try_state::<AppState>() {
         let gen_id = state.trigger_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -463,23 +562,47 @@ fn position_and_show_main_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) ->
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "Main window not found".to_string())?;
 
-    let scale = main_win.scale_factor().unwrap_or(1.0);
-    let (width, height) = match main_win.outer_size() {
-        Ok(size) if size.width > 0 && size.height > 0 => (size.width as i32, size.height as i32),
-        _ => (
-            (MAIN_DEFAULT_WIDTH * scale).round() as i32,
-            (MAIN_DEFAULT_HEIGHT * scale).round() as i32,
-        ),
-    };
+    #[cfg(target_os = "macos")]
+    {
+        let scale = main_win.scale_factor().unwrap_or(2.0);
+        let (width, height) = match main_win.outer_size() {
+            Ok(size) if size.width > 0 && size.height > 0 => (
+                (f64::from(size.width) / scale).round() as i32,
+                (f64::from(size.height) / scale).round() as i32,
+            ),
+            _ => (MAIN_DEFAULT_WIDTH as i32, MAIN_DEFAULT_HEIGHT as i32),
+        };
+        let (px, py) =
+            selection::clamp_window_to_monitor(cursor_x + 12, cursor_y + 16, width, height);
+        let _ = main_win.set_position(Position::Logical(LogicalPosition::new(
+            f64::from(px),
+            f64::from(py),
+        )));
+    }
 
-    let offset_x = (12.0 * scale).round() as i32;
-    let offset_y = (16.0 * scale).round() as i32;
-    let (px, py) =
-        selection::clamp_window_to_monitor(cursor_x + offset_x, cursor_y + offset_y, width, height);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let scale = main_win.scale_factor().unwrap_or(1.0);
+        let (width, height) = match main_win.outer_size() {
+            Ok(size) if size.width > 0 && size.height > 0 => (size.width as i32, size.height as i32),
+            _ => (
+                (MAIN_DEFAULT_WIDTH * scale).round() as i32,
+                (MAIN_DEFAULT_HEIGHT * scale).round() as i32,
+            ),
+        };
 
-    let _ = main_win.set_position(Position::Physical(PhysicalPosition::new(px, py)));
+        let offset_x = (12.0 * scale).round() as i32;
+        let offset_y = (16.0 * scale).round() as i32;
+        let (px, py) =
+            selection::clamp_window_to_monitor(cursor_x + offset_x, cursor_y + offset_y, width, height);
+
+        let _ = main_win.set_position(Position::Physical(PhysicalPosition::new(px, py)));
+    }
+
     let _ = main_win.unminimize();
     main_win.show().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    activate_main_window_macos(&main_win);
     let _ = main_win.set_focus();
     Ok(())
 }
@@ -496,6 +619,8 @@ fn toggle_main_window(app: &AppHandle) {
         _ => {
             let _ = main_win.unminimize();
             let _ = main_win.show();
+            #[cfg(target_os = "macos")]
+            activate_main_window_macos(&main_win);
             let _ = main_win.set_focus();
         }
     }
@@ -505,6 +630,8 @@ fn open_settings_view(app: &AppHandle) {
     if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = main_win.unminimize();
         let _ = main_win.show();
+        #[cfg(target_os = "macos")]
+        activate_main_window_macos(&main_win);
         let _ = main_win.set_focus();
     }
     let _ = app.emit("gloss://open-settings", EmptyPayload {});
@@ -621,13 +748,22 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "退出 Gloss", true, None::<&str>)?;
 
     let menu = Menu::with_items(app, &[&show_hide_item, &settings_item, &separator, &quit_item])?;
+
+    #[cfg(target_os = "macos")]
+    let icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))?;
+    #[cfg(not(target_os = "macos"))]
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
-    TrayIconBuilder::with_id("gloss-tray")
+    let builder = TrayIconBuilder::with_id("gloss-tray")
         .icon(icon)
         .tooltip("Gloss")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(false);
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_as_template(true);
+
+    builder
         .on_menu_event(|app_handle, event| match event.id().as_ref() {
             "show_hide" => toggle_main_window(app_handle),
             "settings" => open_settings_view(app_handle),
@@ -952,14 +1088,24 @@ pub fn run() {
     let initial_config = load_config();
     let state = AppState::new(initial_config.clone());
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(state)
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(ActivationPolicy::Accessory);
+                setup_macos_app_menu(app)?;
+            }
+
             setup_system_tray(app)?;
 
             if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 let _ = main_win.set_always_on_top(initial_config.always_on_top);
+                #[cfg(target_os = "macos")]
+                if let Ok(ns_win) = main_win.ns_window() {
+                    selection::configure_main_window_macos(ns_win as isize);
+                }
                 let main_for_close = main_win.clone();
                 main_win.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -1012,8 +1158,20 @@ pub fn run() {
             set_always_on_top,
             test_connection,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Gloss Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Gloss Tauri application");
+
+    app.run(|_app_handle, _event| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = _event {
+            if let Some(main_win) = _app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = main_win.unminimize();
+                let _ = main_win.show();
+                activate_main_window_macos(&main_win);
+                let _ = main_win.set_focus();
+            }
+        }
+    });
 }
 
 #[cfg(test)]

@@ -611,6 +611,10 @@ mod win_impl {
         CallNextHookEx(HHOOK::default(), ncode, wparam, lparam)
     }
 
+    pub fn configure_main_window_macos(_ns_window_isize: isize) {}
+
+    pub fn activate_app_macos() {}
+
     pub fn start_mouse_selection_watcher(
         enabled: Arc<AtomicBool>,
         on_select: Box<dyn Fn(i32, i32) + Send + Sync>,
@@ -705,7 +709,995 @@ mod win_impl {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod win_impl {
+    use super::*;
+    use std::ffi::{c_char, c_void, CStr, CString};
+    use std::ptr::{null, null_mut};
+    use std::sync::{
+        atomic::AtomicPtr,
+        mpsc::{sync_channel, SyncSender},
+        Mutex, OnceLock,
+    };
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+
+    type CFTypeRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFDictionaryRef = *const c_void;
+    type CFArrayRef = *const c_void;
+    type CFNumberRef = *const c_void;
+    type CFAllocatorRef = *const c_void;
+    type CFMachPortRef = *mut c_void;
+    type CFRunLoopSourceRef = *mut c_void;
+    type CFRunLoopRef = *mut c_void;
+    type CFRunLoopMode = CFStringRef;
+    type CFIndex = isize;
+    type CFStringEncoding = u32;
+    type AXUIElementRef = *mut c_void;
+    type AXError = i32;
+    type CGEventRef = *mut c_void;
+    type CGEventSourceRef = *mut c_void;
+    type CGEventTapProxy = *mut c_void;
+    type CGDirectDisplayID = u32;
+    type CGError = i32;
+
+    type CGEventTapCallBack =
+        unsafe extern "C" fn(CGEventTapProxy, u32, CGEventRef, *mut c_void) -> CGEventRef;
+
+    const K_CF_STRING_ENCODING_UTF8: CFStringEncoding = 0x0800_0100;
+    const K_CF_NUMBER_SINT64_TYPE: CFIndex = 4;
+    const K_CF_NUMBER_FLOAT64_TYPE: CFIndex = 6;
+
+    const K_CG_HID_EVENT_TAP: u32 = 0;
+    const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
+    const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
+    const K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION: i32 = 0;
+    const K_CG_EVENT_SOURCE_STATE_PRIVATE: i32 = -1;
+
+    const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
+    const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
+    const K_CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
+    const K_CG_EVENT_SCROLL_WHEEL: u32 = 22;
+    const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
+    const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
+
+    const K_CG_EVENT_FLAG_MASK_SHIFT: u64 = 0x0002_0000;
+    const K_CG_EVENT_FLAG_MASK_CONTROL: u64 = 0x0004_0000;
+    const K_CG_EVENT_FLAG_MASK_ALTERNATE: u64 = 0x0008_0000;
+    const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
+
+    const K_VK_ANSI_C: u16 = 8;
+    const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
+    const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
+    const MACOS_MENUBAR_CLEARANCE_PT: i32 = 32;
+    const MAX_SAVED_PASTEBOARD_BYTES: usize = 16 * 1024 * 1024;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFBooleanTrue: CFTypeRef;
+        static kCFTypeDictionaryKeyCallBacks: u8;
+        static kCFTypeDictionaryValueCallBacks: u8;
+        static kCFRunLoopCommonModes: CFRunLoopMode;
+
+        fn CFRelease(cf: CFTypeRef);
+        fn CFGetTypeID(cf: CFTypeRef) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFStringCreateWithBytes(
+            alloc: CFAllocatorRef,
+            bytes: *const u8,
+            num_bytes: CFIndex,
+            encoding: CFStringEncoding,
+            is_external_representation: u8,
+        ) -> CFStringRef;
+        fn CFStringGetLength(the_string: CFStringRef) -> CFIndex;
+        fn CFStringGetMaximumSizeForEncoding(
+            length: CFIndex,
+            encoding: CFStringEncoding,
+        ) -> CFIndex;
+        fn CFStringGetCString(
+            the_string: CFStringRef,
+            buffer: *mut c_char,
+            buffer_size: CFIndex,
+            encoding: CFStringEncoding,
+        ) -> u8;
+        fn CFDictionaryCreate(
+            alloc: CFAllocatorRef,
+            keys: *const CFTypeRef,
+            values: *const CFTypeRef,
+            num_values: CFIndex,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> CFDictionaryRef;
+        fn CFDictionaryGetValue(the_dict: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
+        fn CFArrayGetCount(the_array: CFArrayRef) -> CFIndex;
+        fn CFArrayGetValueAtIndex(the_array: CFArrayRef, idx: CFIndex) -> CFTypeRef;
+        fn CFNumberGetValue(
+            number: CFNumberRef,
+            the_type: CFIndex,
+            value_ptr: *mut c_void,
+        ) -> u8;
+        fn CFMachPortCreateRunLoopSource(
+            allocator: CFAllocatorRef,
+            port: CFMachPortRef,
+            order: CFIndex,
+        ) -> CFRunLoopSourceRef;
+        fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+        fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFRunLoopMode);
+        fn CFRunLoopRun();
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        static kAXTrustedCheckOptionPrompt: CFStringRef;
+
+        fn AXIsProcessTrusted() -> u8;
+        fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
+        fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+        fn AXUIElementCopyAttributeValue(
+            element: AXUIElementRef,
+            attribute: CFStringRef,
+            value: *mut CFTypeRef,
+        ) -> AXError;
+        fn AXUIElementCopyParameterizedAttributeValue(
+            element: AXUIElementRef,
+            parameterized_attribute: CFStringRef,
+            parameter: CFTypeRef,
+            result: *mut CFTypeRef,
+        ) -> AXError;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
+        fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
+        fn CGEventSourceCreate(state_id: i32) -> CGEventSourceRef;
+        fn CGEventSourceFlagsState(state_id: i32) -> u64;
+        fn CGEventCreateKeyboardEvent(
+            source: CGEventSourceRef,
+            virtual_key: u16,
+            key_down: bool,
+        ) -> CGEventRef;
+        fn CGEventSetFlags(event: CGEventRef, flags: u64);
+        fn CGEventPost(tap: u32, event: CGEventRef);
+        fn CGEventTapCreate(
+            tap: u32,
+            place: u32,
+            options: u32,
+            events_of_interest: u64,
+            callback: CGEventTapCallBack,
+            user_info: *mut c_void,
+        ) -> CFMachPortRef;
+        fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+        fn CGMainDisplayID() -> CGDirectDisplayID;
+        fn CGGetActiveDisplayList(
+            max_displays: u32,
+            active_displays: *mut CGDirectDisplayID,
+            display_count: *mut u32,
+        ) -> CGError;
+        fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
+        fn CGRectMakeWithDictionaryRepresentation(
+            dict: CFDictionaryRef,
+            rect: *mut CGRect,
+        ) -> bool;
+    }
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {}
+
+    struct CfGuard(CFTypeRef);
+
+    impl CfGuard {
+        fn new(ptr: CFTypeRef) -> Option<Self> {
+            if ptr.is_null() {
+                None
+            } else {
+                Some(Self(ptr))
+            }
+        }
+
+        fn as_ptr(&self) -> CFTypeRef {
+            self.0
+        }
+    }
+
+    impl Drop for CfGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CFRelease(self.0);
+                }
+            }
+        }
+    }
+
+    fn cf_string_from_str(s: &str) -> Option<CfGuard> {
+        let ptr = unsafe {
+            CFStringCreateWithBytes(
+                null(),
+                s.as_ptr(),
+                s.len() as CFIndex,
+                K_CF_STRING_ENCODING_UTF8,
+                0,
+            )
+        };
+        CfGuard::new(ptr)
+    }
+
+    fn cf_string_to_rust(cf_str: CFStringRef) -> Option<String> {
+        if cf_str.is_null() {
+            return None;
+        }
+        unsafe {
+            if CFGetTypeID(cf_str) != CFStringGetTypeID() {
+                return None;
+            }
+            let len = CFStringGetLength(cf_str);
+            if len <= 0 {
+                return Some(String::new());
+            }
+            let max_size = CFStringGetMaximumSizeForEncoding(len, K_CF_STRING_ENCODING_UTF8) + 1;
+            if max_size <= 1 {
+                return None;
+            }
+            let mut buf = vec![0u8; max_size as usize];
+            let ok = CFStringGetCString(
+                cf_str,
+                buf.as_mut_ptr() as *mut c_char,
+                max_size,
+                K_CF_STRING_ENCODING_UTF8,
+            );
+            if ok == 0 {
+                return None;
+            }
+            CStr::from_ptr(buf.as_ptr() as *const c_char)
+                .to_str()
+                .ok()
+                .map(str::to_string)
+        }
+    }
+
+    fn is_accessibility_trusted() -> bool {
+        unsafe { AXIsProcessTrusted() != 0 }
+    }
+
+    static PROMPTED_AX_ONCE: AtomicBool = AtomicBool::new(false);
+
+    fn prompt_accessibility_once() {
+        if PROMPTED_AX_ONCE.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        unsafe {
+            let keys = [kAXTrustedCheckOptionPrompt as CFTypeRef];
+            let vals = [kCFBooleanTrue];
+            let opts = CfGuard::new(CFDictionaryCreate(
+                null(),
+                keys.as_ptr(),
+                vals.as_ptr(),
+                1,
+                &kCFTypeDictionaryKeyCallBacks as *const u8 as *const c_void,
+                &kCFTypeDictionaryValueCallBacks as *const u8 as *const c_void,
+            ));
+            if let Some(dict) = opts {
+                let _ = AXIsProcessTrustedWithOptions(dict.as_ptr());
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct RawMouseEvent {
+        event_type: u32,
+        x: i32,
+        y: i32,
+        tick_ms: u64,
+    }
+
+    static MOUSE_SENDER: OnceLock<Mutex<Option<SyncSender<RawMouseEvent>>>> = OnceLock::new();
+    static TAP_START: OnceLock<Instant> = OnceLock::new();
+    static ACTIVE_TAP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+    pub fn get_cursor_pos() -> (i32, i32) {
+        unsafe {
+            let Some(ev) = CfGuard::new(CGEventCreate(null_mut()) as CFTypeRef) else {
+                return (0, 0);
+            };
+            let pt = CGEventGetLocation(ev.as_ptr() as CGEventRef);
+            (pt.x.round() as i32, pt.y.round() as i32)
+        }
+    }
+
+    pub fn clamp_window_to_monitor(x: i32, y: i32, width: i32, height: i32) -> (i32, i32) {
+        let mut displays = [0 as CGDirectDisplayID; 32];
+        let mut count: u32 = 0;
+        let bounds = unsafe {
+            let err = CGGetActiveDisplayList(
+                displays.len() as u32,
+                displays.as_mut_ptr(),
+                &mut count,
+            );
+            let mut chosen: Option<CGRect> = None;
+            if err == 0 && count > 0 {
+                let fx = x as f64;
+                let fy = y as f64;
+                for &id in &displays[..count as usize] {
+                    let r = CGDisplayBounds(id);
+                    if fx >= r.origin.x
+                        && fx < r.origin.x + r.size.width
+                        && fy >= r.origin.y
+                        && fy < r.origin.y + r.size.height
+                    {
+                        chosen = Some(r);
+                        break;
+                    }
+                }
+            }
+            chosen.unwrap_or_else(|| CGDisplayBounds(CGMainDisplayID()))
+        };
+
+        let left = bounds.origin.x.round() as i32;
+        let top = bounds.origin.y.round() as i32;
+        let right = (bounds.origin.x + bounds.size.width).round() as i32;
+        let bottom = (bounds.origin.y + bounds.size.height).round() as i32;
+        let work_top = if top == 0 {
+            top.saturating_add(MACOS_MENUBAR_CLEARANCE_PT)
+        } else {
+            top
+        };
+
+        clamp_rect_to_work_area(
+            x,
+            y,
+            width,
+            height,
+            left,
+            work_top,
+            right,
+            bottom,
+            MONITOR_CLAMP_MARGIN_PX,
+        )
+    }
+
+    pub fn capture_selected_text() -> Option<String> {
+        if !is_accessibility_trusted() {
+            prompt_accessibility_once();
+            return None;
+        }
+        if let Some(text) = capture_via_ax() {
+            return Some(text);
+        }
+        capture_via_clipboard_lossless()
+    }
+
+    fn capture_via_ax() -> Option<String> {
+        unsafe {
+            let sys = CfGuard::new(AXUIElementCreateSystemWide() as CFTypeRef)?;
+            let attr_focused = cf_string_from_str("AXFocusedUIElement")?;
+            let mut focused_raw: CFTypeRef = null();
+            if AXUIElementCopyAttributeValue(
+                sys.as_ptr() as AXUIElementRef,
+                attr_focused.as_ptr(),
+                &mut focused_raw,
+            ) != 0
+            {
+                return None;
+            }
+            let focused = CfGuard::new(focused_raw)?;
+
+            // Path 1: Direct AXSelectedText attribute (supported by native AppKit/Cocoa, Safari, Notes, etc.)
+            let attr_selected = cf_string_from_str("AXSelectedText")?;
+            let mut selected_raw: CFTypeRef = null();
+            if AXUIElementCopyAttributeValue(
+                focused.as_ptr() as AXUIElementRef,
+                attr_selected.as_ptr(),
+                &mut selected_raw,
+            ) == 0
+            {
+                if let Some(selected_cf) = CfGuard::new(selected_raw) {
+                    if let Some(s) = cf_string_to_rust(selected_cf.as_ptr()) {
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty() {
+                            return Some(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+
+            // Path 2: AXSelectedTextRange -> AXStringForRange (important for browsers/WebKit/PDF/editors)
+            let attr_range = cf_string_from_str("AXSelectedTextRange")?;
+            let mut range_raw: CFTypeRef = null();
+            if AXUIElementCopyAttributeValue(
+                focused.as_ptr() as AXUIElementRef,
+                attr_range.as_ptr(),
+                &mut range_raw,
+            ) == 0
+            {
+                if let Some(range_cf) = CfGuard::new(range_raw) {
+                    let attr_for_range = cf_string_from_str("AXStringForRange")?;
+                    let mut ranged_raw: CFTypeRef = null();
+                    if AXUIElementCopyParameterizedAttributeValue(
+                        focused.as_ptr() as AXUIElementRef,
+                        attr_for_range.as_ptr(),
+                        range_cf.as_ptr(),
+                        &mut ranged_raw,
+                    ) == 0
+                    {
+                        if let Some(ranged_cf) = CfGuard::new(ranged_raw) {
+                            if let Some(s) = cf_string_to_rust(ranged_cf.as_ptr()) {
+                                let trimmed = s.trim();
+                                if !trimmed.is_empty() {
+                                    return Some(trimmed.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            None
+        }
+    }
+
+    type PasteboardSnapshot = Vec<Vec<(String, Vec<u8>)>>;
+
+    fn pasteboard_change_count() -> isize {
+        autoreleasepool(|_| unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() {
+                0
+            } else {
+                msg_send![pb, changeCount]
+            }
+        })
+    }
+
+    fn snapshot_pasteboard() -> PasteboardSnapshot {
+        autoreleasepool(|_| unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() {
+                return Vec::new();
+            }
+            let items: *mut AnyObject = msg_send![pb, pasteboardItems];
+            if items.is_null() {
+                return Vec::new();
+            }
+            let item_count: usize = msg_send![items, count];
+            let mut saved_items = Vec::with_capacity(item_count);
+            let mut total_bytes: usize = 0;
+
+            for i in 0..item_count {
+                let item: *mut AnyObject = msg_send![items, objectAtIndex: i];
+                if item.is_null() {
+                    continue;
+                }
+                let types: *mut AnyObject = msg_send![item, types];
+                if types.is_null() {
+                    continue;
+                }
+                let type_count: usize = msg_send![types, count];
+                let mut pairs = Vec::with_capacity(type_count);
+
+                for j in 0..type_count {
+                    let ty: *mut AnyObject = msg_send![types, objectAtIndex: j];
+                    if ty.is_null() {
+                        continue;
+                    }
+                    let c_str: *const c_char = msg_send![ty, UTF8String];
+                    if c_str.is_null() {
+                        continue;
+                    }
+                    let Ok(type_name) = CStr::from_ptr(c_str).to_str() else {
+                        continue;
+                    };
+                    let data: *mut AnyObject = msg_send![item, dataForType: ty];
+                    if data.is_null() {
+                        continue;
+                    }
+                    let len: usize = msg_send![data, length];
+                    if len == 0 || total_bytes.saturating_add(len) > MAX_SAVED_PASTEBOARD_BYTES {
+                        continue;
+                    }
+                    let bytes_ptr: *const u8 = msg_send![data, bytes];
+                    if bytes_ptr.is_null() {
+                        continue;
+                    }
+                    let slice = std::slice::from_raw_parts(bytes_ptr, len);
+                    total_bytes += len;
+                    pairs.push((type_name.to_string(), slice.to_vec()));
+                }
+
+                if !pairs.is_empty() {
+                    saved_items.push(pairs);
+                }
+            }
+
+            saved_items
+        })
+    }
+
+    fn read_pasteboard_utf8_text() -> Option<String> {
+        autoreleasepool(|_| unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() {
+                return None;
+            }
+            let uti_c = c"public.utf8-plain-text";
+            let ns_uti: *mut AnyObject =
+                msg_send![class!(NSString), stringWithUTF8String: uti_c.as_ptr()];
+            if ns_uti.is_null() {
+                return None;
+            }
+            let text_obj: *mut AnyObject = msg_send![pb, stringForType: ns_uti];
+            if text_obj.is_null() {
+                return None;
+            }
+            let c_str: *const c_char = msg_send![text_obj, UTF8String];
+            if c_str.is_null() {
+                return None;
+            }
+            CStr::from_ptr(c_str).to_str().ok().map(str::to_string)
+        })
+    }
+
+    fn restore_pasteboard(snapshot: &PasteboardSnapshot) {
+        if snapshot.is_empty() {
+            return;
+        }
+        autoreleasepool(|_| unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() {
+                return;
+            }
+            let _: isize = msg_send![pb, clearContents];
+            let arr: *mut AnyObject = msg_send![class!(NSMutableArray), array];
+            if arr.is_null() {
+                return;
+            }
+
+            let mut retained_items: Vec<Retained<AnyObject>> = Vec::with_capacity(snapshot.len());
+            for pairs in snapshot {
+                let item: Retained<AnyObject> = msg_send![class!(NSPasteboardItem), new];
+                let mut added_any = false;
+                for (type_name, bytes) in pairs {
+                    let Ok(c_ty) = CString::new(type_name.as_str()) else {
+                        continue;
+                    };
+                    let ns_ty: *mut AnyObject =
+                        msg_send![class!(NSString), stringWithUTF8String: c_ty.as_ptr()];
+                    let ns_data: *mut AnyObject = msg_send![
+                        class!(NSData),
+                        dataWithBytes: bytes.as_ptr() as *const c_void,
+                        length: bytes.len()
+                    ];
+                    if !ns_ty.is_null() && !ns_data.is_null() {
+                        let ok: Bool = msg_send![&*item, setData: ns_data, forType: ns_ty];
+                        if ok.as_bool() {
+                            added_any = true;
+                        }
+                    }
+                }
+                if added_any {
+                    let _: () = msg_send![arr, addObject: &*item];
+                    retained_items.push(item);
+                }
+            }
+
+            if !retained_items.is_empty() {
+                let _: Bool = msg_send![pb, writeObjects: arr];
+            }
+        });
+    }
+
+    fn send_cmd_c() {
+        unsafe {
+            // Brief grace period if Option/Control/Shift are still physically held (e.g. Option+D).
+            let flags = CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION);
+            let interfering = K_CG_EVENT_FLAG_MASK_ALTERNATE
+                | K_CG_EVENT_FLAG_MASK_CONTROL
+                | K_CG_EVENT_FLAG_MASK_SHIFT;
+            if (flags & interfering) != 0 {
+                thread::sleep(Duration::from_millis(40));
+            }
+
+            let Some(source) = CfGuard::new(
+                CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_PRIVATE) as CFTypeRef,
+            ) else {
+                return;
+            };
+            let src_ptr = source.as_ptr() as CGEventSourceRef;
+
+            if let Some(key_down) =
+                CfGuard::new(CGEventCreateKeyboardEvent(src_ptr, K_VK_ANSI_C, true) as CFTypeRef)
+            {
+                // Set ONLY Command flag so physically held Option never turns Cmd+C into Option+Cmd+C.
+                CGEventSetFlags(key_down.as_ptr() as CGEventRef, K_CG_EVENT_FLAG_MASK_COMMAND);
+                CGEventPost(K_CG_HID_EVENT_TAP, key_down.as_ptr() as CGEventRef);
+            }
+
+            thread::sleep(Duration::from_millis(12));
+
+            if let Some(key_up) =
+                CfGuard::new(CGEventCreateKeyboardEvent(src_ptr, K_VK_ANSI_C, false) as CFTypeRef)
+            {
+                CGEventSetFlags(key_up.as_ptr() as CGEventRef, K_CG_EVENT_FLAG_MASK_COMMAND);
+                CGEventPost(K_CG_HID_EVENT_TAP, key_up.as_ptr() as CGEventRef);
+            }
+        }
+    }
+
+    fn capture_via_clipboard_lossless() -> Option<String> {
+        let count_before = pasteboard_change_count();
+        let snapshot = snapshot_pasteboard();
+
+        send_cmd_c();
+
+        let mut changed = false;
+        for _ in 0..14 {
+            thread::sleep(Duration::from_millis(15));
+            if pasteboard_change_count() != count_before {
+                changed = true;
+                break;
+            }
+        }
+
+        if !changed {
+            return None;
+        }
+
+        let copied = read_pasteboard_utf8_text();
+        restore_pasteboard(&snapshot);
+
+        copied
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn apply_no_activate_style(ns_window_isize: isize) {
+        if ns_window_isize == 0 {
+            return;
+        }
+        unsafe {
+            let win = ns_window_isize as *mut AnyObject;
+            // NSStatusWindowLevel (25) floats over normal windows and fullscreen apps.
+            let _: () = msg_send![win, setLevel: 25isize];
+            // CanJoinAllSpaces (1<<0) | Stationary (1<<4) | IgnoresCycle (1<<6) | FullScreenAuxiliary (1<<8)
+            let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+            let _: () = msg_send![win, setCollectionBehavior: behavior];
+            let _: () = msg_send![win, setHidesOnDeactivate: Bool::NO];
+            let _: () = msg_send![win, setHasShadow: Bool::NO];
+        }
+    }
+
+    pub fn show_window_no_activate(ns_window_isize: isize) {
+        if ns_window_isize == 0 {
+            return;
+        }
+        unsafe {
+            let win = ns_window_isize as *mut AnyObject;
+            let _: () = msg_send![win, orderFrontRegardless];
+        }
+    }
+
+    pub fn hide_window_no_activate(ns_window_isize: isize) {
+        if ns_window_isize == 0 {
+            return;
+        }
+        unsafe {
+            let win = ns_window_isize as *mut AnyObject;
+            let _: () = msg_send![win, orderOut: null::<AnyObject>()];
+        }
+    }
+
+    pub fn configure_main_window_macos(ns_window_isize: isize) {
+        if ns_window_isize == 0 {
+            return;
+        }
+        unsafe {
+            let win = ns_window_isize as *mut AnyObject;
+            // Allow main Gloss popover to appear on top of fullscreen spaces without switching spaces.
+            let behavior: usize = (1 << 0) | (1 << 8);
+            let _: () = msg_send![win, setCollectionBehavior: behavior];
+            let _: () = msg_send![win, setHidesOnDeactivate: Bool::NO];
+        }
+    }
+
+    pub fn activate_app_macos() {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if !app.is_null() {
+                let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+            }
+        }
+    }
+
+    fn dict_get_i64(dict: CFDictionaryRef, key: CFStringRef) -> Option<i64> {
+        unsafe {
+            let val = CFDictionaryGetValue(dict, key);
+            if val.is_null() {
+                return None;
+            }
+            let mut out: i64 = 0;
+            if CFNumberGetValue(val, K_CF_NUMBER_SINT64_TYPE, &mut out as *mut i64 as *mut c_void)
+                != 0
+            {
+                Some(out)
+            } else {
+                None
+            }
+        }
+    }
+
+    fn dict_get_f64(dict: CFDictionaryRef, key: CFStringRef) -> Option<f64> {
+        unsafe {
+            let val = CFDictionaryGetValue(dict, key);
+            if val.is_null() {
+                return None;
+            }
+            let mut out: f64 = 0.0;
+            if CFNumberGetValue(
+                val,
+                K_CF_NUMBER_FLOAT64_TYPE,
+                &mut out as *mut f64 as *mut c_void,
+            ) != 0
+            {
+                Some(out)
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn is_cursor_in_own_process(x: i32, y: i32) -> bool {
+        unsafe {
+            let options = K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY
+                | K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS;
+            let Some(list) = CfGuard::new(CGWindowListCopyWindowInfo(options, 0) as CFTypeRef)
+            else {
+                return false;
+            };
+            let Some(k_bounds) = cf_string_from_str("kCGWindowBounds") else {
+                return false;
+            };
+            let Some(k_pid) = cf_string_from_str("kCGWindowOwnerPID") else {
+                return false;
+            };
+            let Some(k_alpha) = cf_string_from_str("kCGWindowAlpha") else {
+                return false;
+            };
+            let Some(k_layer) = cf_string_from_str("kCGWindowLayer") else {
+                return false;
+            };
+
+            let my_pid = std::process::id() as i64;
+            let fx = x as f64;
+            let fy = y as f64;
+            let count = CFArrayGetCount(list.as_ptr());
+
+            for idx in 0..count {
+                let dict = CFArrayGetValueAtIndex(list.as_ptr(), idx);
+                if dict.is_null() {
+                    continue;
+                }
+                if let Some(alpha) = dict_get_f64(dict, k_alpha.as_ptr()) {
+                    if alpha <= 0.01 {
+                        continue;
+                    }
+                }
+                if let Some(layer) = dict_get_i64(dict, k_layer.as_ptr()) {
+                    if layer >= 1000 {
+                        continue;
+                    }
+                }
+                let bounds_dict = CFDictionaryGetValue(dict, k_bounds.as_ptr());
+                if bounds_dict.is_null() {
+                    continue;
+                }
+                let mut rect = CGRect::default();
+                if !CGRectMakeWithDictionaryRepresentation(bounds_dict, &mut rect) {
+                    continue;
+                }
+                if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+                    continue;
+                }
+                if fx >= rect.origin.x
+                    && fx < rect.origin.x + rect.size.width
+                    && fy >= rect.origin.y
+                    && fy < rect.origin.y + rect.size.height
+                {
+                    return dict_get_i64(dict, k_pid.as_ptr()) == Some(my_pid);
+                }
+            }
+
+            false
+        }
+    }
+
+    unsafe extern "C" fn event_tap_callback(
+        _proxy: CGEventTapProxy,
+        event_type: u32,
+        event: CGEventRef,
+        _user_info: *mut c_void,
+    ) -> CGEventRef {
+        if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT
+            || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
+        {
+            let tap = ACTIVE_TAP.load(Ordering::SeqCst);
+            if !tap.is_null() {
+                CGEventTapEnable(tap, true);
+            }
+            return event;
+        }
+
+        if matches!(
+            event_type,
+            K_CG_EVENT_LEFT_MOUSE_DOWN
+                | K_CG_EVENT_LEFT_MOUSE_UP
+                | K_CG_EVENT_RIGHT_MOUSE_DOWN
+                | K_CG_EVENT_SCROLL_WHEEL
+        ) {
+            let pt = CGEventGetLocation(event);
+            let tick_ms = TAP_START
+                .get_or_init(Instant::now)
+                .elapsed()
+                .as_millis() as u64;
+            let raw = RawMouseEvent {
+                event_type,
+                x: pt.x.round() as i32,
+                y: pt.y.round() as i32,
+                tick_ms,
+            };
+            if let Some(lock) = MOUSE_SENDER.get() {
+                if let Ok(guard) = lock.try_lock() {
+                    if let Some(tx) = guard.as_ref() {
+                        let _ = tx.try_send(raw);
+                    }
+                }
+            }
+        }
+
+        event
+    }
+
+    pub fn start_mouse_selection_watcher(
+        enabled: Arc<AtomicBool>,
+        on_select: Box<dyn Fn(i32, i32) + Send + Sync>,
+        on_dismiss: Box<dyn Fn() + Send + Sync>,
+    ) {
+        let _ = TAP_START.get_or_init(Instant::now);
+        let (tx, rx) = sync_channel::<RawMouseEvent>(256);
+        let sender_slot = MOUSE_SENDER.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = sender_slot.lock() {
+            *guard = Some(tx);
+        }
+
+        // Consumer thread: gesture detection & own-process filtering off the CGEventTap thread.
+        let _ = thread::Builder::new()
+            .name("gloss-mouse-consumer".to_string())
+            .spawn(move || {
+                let mut detector = SelectionGestureDetector::new();
+
+                while let Ok(raw) = rx.recv() {
+                    if !enabled.load(Ordering::Relaxed) {
+                        detector.reset();
+                        continue;
+                    }
+
+                    if is_cursor_in_own_process(raw.x, raw.y) {
+                        detector.reset();
+                        continue;
+                    }
+
+                    if matches!(
+                        raw.event_type,
+                        K_CG_EVENT_LEFT_MOUSE_DOWN
+                            | K_CG_EVENT_RIGHT_MOUSE_DOWN
+                            | K_CG_EVENT_SCROLL_WHEEL
+                    ) {
+                        on_dismiss();
+                    }
+
+                    let event = match raw.event_type {
+                        K_CG_EVENT_LEFT_MOUSE_DOWN => MouseButtonEvent::LeftDown {
+                            x: raw.x,
+                            y: raw.y,
+                            tick_ms: raw.tick_ms,
+                        },
+                        K_CG_EVENT_LEFT_MOUSE_UP => MouseButtonEvent::LeftUp {
+                            x: raw.x,
+                            y: raw.y,
+                            tick_ms: raw.tick_ms,
+                        },
+                        K_CG_EVENT_RIGHT_MOUSE_DOWN | K_CG_EVENT_SCROLL_WHEEL => {
+                            detector.reset();
+                            continue;
+                        }
+                        _ => continue,
+                    };
+
+                    if let Some(gesture) = detector.feed(event) {
+                        let (x, y) = gesture.pos();
+                        on_select(x, y);
+                    }
+                }
+            });
+
+        // Dedicated macOS thread installing passive CGEventTap once Accessibility permission is granted.
+        let _ = thread::Builder::new()
+            .name("gloss-mouse-tap".to_string())
+            .spawn(move || unsafe {
+                let mask: u64 = (1u64 << K_CG_EVENT_LEFT_MOUSE_DOWN)
+                    | (1u64 << K_CG_EVENT_LEFT_MOUSE_UP)
+                    | (1u64 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
+                    | (1u64 << K_CG_EVENT_SCROLL_WHEEL);
+
+                loop {
+                    if !is_accessibility_trusted() {
+                        thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+
+                    let tap = CGEventTapCreate(
+                        K_CG_HID_EVENT_TAP,
+                        K_CG_HEAD_INSERT_EVENT_TAP,
+                        K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                        mask,
+                        event_tap_callback,
+                        null_mut(),
+                    );
+                    if tap.is_null() {
+                        thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+
+                    ACTIVE_TAP.store(tap, Ordering::SeqCst);
+                    let source = CFMachPortCreateRunLoopSource(null(), tap, 0);
+                    if source.is_null() {
+                        ACTIVE_TAP.store(null_mut(), Ordering::SeqCst);
+                        CFRelease(tap as CFTypeRef);
+                        thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+
+                    let run_loop = CFRunLoopGetCurrent();
+                    CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
+                    CGEventTapEnable(tap, true);
+                    CFRunLoopRun();
+
+                    ACTIVE_TAP.store(null_mut(), Ordering::SeqCst);
+                    CFRelease(source as CFTypeRef);
+                    CFRelease(tap as CFTypeRef);
+                    break;
+                }
+            });
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod win_impl {
     use super::*;
 
@@ -727,6 +1719,10 @@ mod win_impl {
 
     pub fn hide_window_no_activate(_hwnd_isize: isize) {}
 
+    pub fn configure_main_window_macos(_ns_window_isize: isize) {}
+
+    pub fn activate_app_macos() {}
+
     pub fn is_cursor_in_own_process(_x: i32, _y: i32) -> bool {
         false
     }
@@ -740,9 +1736,9 @@ mod win_impl {
 }
 
 pub use win_impl::{
-    apply_no_activate_style, capture_selected_text, clamp_window_to_monitor, get_cursor_pos,
-    hide_window_no_activate, is_cursor_in_own_process, show_window_no_activate,
-    start_mouse_selection_watcher,
+    activate_app_macos, apply_no_activate_style, capture_selected_text, clamp_window_to_monitor,
+    configure_main_window_macos, get_cursor_pos, hide_window_no_activate, is_cursor_in_own_process,
+    show_window_no_activate, start_mouse_selection_watcher,
 };
 
 #[cfg(test)]

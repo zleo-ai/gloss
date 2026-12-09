@@ -1,8 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { MarginaliaIcon } from "./Icons";
 import { hideTriggerWindow, triggerSelectionTranslate } from "../lib/tauri";
 
 export function TriggerPill() {
+  const triggeredOnDownRef = useRef(false);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -12,6 +14,10 @@ export function TriggerPill() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const fireTranslate = () => {
+    void triggerSelectionTranslate();
+  };
 
   return (
     <div
@@ -25,9 +31,17 @@ export function TriggerPill() {
         type="button"
         onMouseDown={(event) => {
           event.preventDefault();
+          if (event.button === 0) {
+            triggeredOnDownRef.current = true;
+            fireTranslate();
+          }
         }}
         onClick={() => {
-          void triggerSelectionTranslate();
+          if (triggeredOnDownRef.current) {
+            triggeredOnDownRef.current = false;
+            return;
+          }
+          fireTranslate();
         }}
         title="用 Gloss 翻译选中文本"
         aria-label="翻译选中文本"
