@@ -1,4 +1,9 @@
-export type ProviderId = "anthropic" | "gemini" | "openai_compat" | "google_web";
+export type ProviderId =
+  | "anthropic"
+  | "gemini"
+  | "deepseek"
+  | "openai_compat"
+  | "google_web";
 
 export type ApiProviderId = Exclude<ProviderId, "google_web">;
 
@@ -20,6 +25,10 @@ export interface AppConfig {
   gemini_base_url: string;
   gemini_model: string;
   gemini_thinking_level: string;
+  deepseek_api_key: string;
+  deepseek_base_url: string;
+  deepseek_model: string;
+  deepseek_disable_thinking: boolean;
   openai_api_key: string;
   openai_base_url: string;
   openai_model: string;
@@ -50,6 +59,10 @@ export const DEFAULT_CONFIG: AppConfig = {
   gemini_base_url: "https://generativelanguage.googleapis.com",
   gemini_model: "gemini-4-hydrogen",
   gemini_thinking_level: "low",
+  deepseek_api_key: "",
+  deepseek_base_url: "https://api.deepseek.com",
+  deepseek_model: "deepseek-flash",
+  deepseek_disable_thinking: true,
   openai_api_key: "",
   openai_base_url: "https://api.openai.com/v1",
   openai_model: "gpt-4o-mini",
@@ -183,6 +196,22 @@ export const CHANNEL_PRESETS: readonly ChannelPreset[] = [
     subtitle: "Google AI · 轻量低延迟",
   },
   {
+    id: "deepseek:deepseek-flash",
+    label: "DeepSeek V4.1 Flash",
+    shortLabel: "DeepSeek",
+    provider: "deepseek",
+    model: "deepseek-flash",
+    subtitle: "DeepSeek 官方 · 无思考极速",
+  },
+  {
+    id: "deepseek:deepseek-v4-pro",
+    label: "DeepSeek V4 Pro",
+    shortLabel: "DeepSeek Pro",
+    provider: "deepseek",
+    model: "deepseek-v4-pro",
+    subtitle: "DeepSeek 官方 · 精细润色",
+  },
+  {
     id: "google_web:google-web",
     label: "Google 翻译",
     shortLabel: "Google",
@@ -216,6 +245,7 @@ export const MODE_OPTIONS: readonly { value: TranslateMode; label: string }[] = 
 export const PROVIDER_LABELS: Record<ProviderId, string> = {
   anthropic: "Anthropic",
   gemini: "Google AI",
+  deepseek: "DeepSeek",
   openai_compat: "OpenAI 兼容",
   google_web: "Google 翻译",
 };
@@ -226,6 +256,8 @@ export function getActiveModelId(config: AppConfig, provider: ProviderId = confi
       return config.anthropic_model.trim() || "claude-haiku-5-5";
     case "gemini":
       return config.gemini_model.trim() || "gemini-4-hydrogen";
+    case "deepseek":
+      return config.deepseek_model.trim() || "deepseek-flash";
     case "openai_compat":
       return config.openai_model.trim() || "gpt-4o-mini";
     case "google_web":
@@ -256,6 +288,8 @@ export function isProviderConfigured(config: AppConfig, provider: ProviderId = c
       return config.anthropic_api_key.trim().length > 0;
     case "gemini":
       return config.gemini_api_key.trim().length > 0;
+    case "deepseek":
+      return config.deepseek_api_key.trim().length > 0;
     case "openai_compat":
       return (
         config.openai_api_key.trim().length > 0 ||
@@ -277,6 +311,7 @@ export function normalizeProviderId(raw: string): ProviderId {
   const lc = raw.trim().toLowerCase();
   if (lc === "anthropic") return "anthropic";
   if (lc === "gemini") return "gemini";
+  if (lc === "deepseek") return "deepseek";
   if (lc === "google_web" || lc === "google-web") return "google_web";
   return "openai_compat";
 }

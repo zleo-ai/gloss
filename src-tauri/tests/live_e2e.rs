@@ -13,7 +13,7 @@ fn count_cjk(text: &str) -> usize {
 }
 
 /// Live end-to-end tests that read API keys ONLY from process environment variables
-/// (`GLOSS_E2E_ANTHROPIC_KEY`, `GLOSS_E2E_GEMINI_KEY`) and never log or print keys.
+/// (`GLOSS_E2E_ANTHROPIC_KEY`, `GLOSS_E2E_GEMINI_KEY`, `GLOSS_E2E_DEEPSEEK_KEY`) and never log or print keys.
 /// Run explicitly with: `cargo test --manifest-path src-tauri/Cargo.toml --test live_e2e -- --ignored --nocapture`
 #[tokio::test]
 #[ignore = "requires live API key in GLOSS_E2E_ANTHROPIC_KEY"]
@@ -366,4 +366,63 @@ async fn live_e2e_gemini_hydrogen_and_flash_lite() {
             }
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires live API key in GLOSS_E2E_DEEPSEEK_KEY"]
+async fn live_e2e_deepseek_v4_1_flash_no_thinking() {
+    let key = std::env::var("GLOSS_E2E_DEEPSEEK_KEY").expect("GLOSS_E2E_DEEPSEEK_KEY not set");
+    assert!(!key.trim().is_empty(), "empty DeepSeek key");
+
+    let mut cfg = AppConfig::default();
+    cfg.provider = "deepseek".to_string();
+    cfg.deepseek_api_key = key;
+    cfg.deepseek_model = "deepseek-flash".to_string();
+    cfg.deepseek_disable_thinking = true;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .expect("http client");
+
+    let ping = test_provider_connection(&client, &cfg, Some("deepseek"))
+        .await
+        .expect("DeepSeek ping failed");
+    println!("[DeepSeek Ping] {ping}");
+    assert!(
+        ping.starts_with("OK (deepseek-flash"),
+        "unexpected DeepSeek ping: {ping}"
+    );
+
+    let mut chunks = 0usize;
+    let res = stream_translate(
+        &client,
+        &cfg,
+        &TranslateInput {
+            text: "Serendipity is finding something valuable when you weren't looking for it."
+                .to_string(),
+            image_base64: None,
+            image_mime: None,
+            target_lang: Some("zh-CN".to_string()),
+            mode: Some("translate".to_string()),
+            provider_override: Some("deepseek".to_string()),
+            model_override: Some("deepseek-flash".to_string()),
+        },
+        |_delta, _ttft| {
+            chunks += 1;
+        },
+    )
+    .await
+    .expect("DeepSeek stream_translate failed");
+
+    println!(
+        "[DeepSeek Stream] model={} chunks={} ttft={:?}ms total={}ms output={}",
+        res.model, chunks, res.ttft_ms, res.total_ms, res.full_text
+    );
+    assert!(chunks >= 1, "expected at least 1 streamed chunk");
+    assert!(
+        count_cjk(&res.full_text) >= 6,
+        "expected Chinese translation, got: {}",
+        res.full_text
+    );
 }

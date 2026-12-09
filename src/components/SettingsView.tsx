@@ -32,6 +32,7 @@ interface SettingsViewProps {
 const PROVIDER_TABS: readonly { id: ApiProviderId; label: string }[] = [
   { id: "anthropic", label: "Anthropic" },
   { id: "gemini", label: "Google AI" },
+  { id: "deepseek", label: "DeepSeek" },
   { id: "openai_compat", label: "OpenAI 兼容" },
 ] as const;
 
@@ -56,6 +57,11 @@ const ANTHROPIC_MODELS: readonly { id: string; name: string; note: string }[] = 
 const GEMINI_MODELS: readonly { id: string; name: string; note: string }[] = [
   { id: "gemini-4-hydrogen", name: "Hydrogen", note: "均衡质量与速度" },
   { id: "gemini-3.5-flash-lite", name: "Flash-Lite", note: "轻量低延迟" },
+] as const;
+
+const DEEPSEEK_MODELS: readonly { id: string; name: string; note: string }[] = [
+  { id: "deepseek-flash", name: "V4.1 Flash", note: "无思考极速 · 默认推荐" },
+  { id: "deepseek-v4-pro", name: "V4 Pro", note: "复杂长句与精细润色" },
 ] as const;
 
 const GEMINI_THINKING_OPTIONS: readonly { value: GeminiThinkingLevel; label: string }[] = [
@@ -119,6 +125,10 @@ function configsEqual(a: AppConfig, b: AppConfig): boolean {
     a.gemini_base_url === b.gemini_base_url &&
     a.gemini_model === b.gemini_model &&
     a.gemini_thinking_level === b.gemini_thinking_level &&
+    a.deepseek_api_key === b.deepseek_api_key &&
+    a.deepseek_base_url === b.deepseek_base_url &&
+    a.deepseek_model === b.deepseek_model &&
+    a.deepseek_disable_thinking === b.deepseek_disable_thinking &&
     a.openai_api_key === b.openai_api_key &&
     a.openai_base_url === b.openai_base_url &&
     a.openai_model === b.openai_model &&
@@ -152,6 +162,7 @@ export function SettingsView({
   const [revealedKey, setRevealedKey] = useState<Record<ApiProviderId, boolean>>({
     anthropic: false,
     gemini: false,
+    deepseek: false,
     openai_compat: false,
   });
   const [recordingHotkey, setRecordingHotkey] = useState<HotkeyField | null>(null);
@@ -237,6 +248,10 @@ export function SettingsView({
           draft.gemini_base_url.trim() || "https://generativelanguage.googleapis.com",
         gemini_model: geminiModel,
         gemini_thinking_level: geminiThinkingLevel,
+        deepseek_api_key: draft.deepseek_api_key.trim(),
+        deepseek_base_url:
+          draft.deepseek_base_url.trim() || "https://api.deepseek.com",
+        deepseek_model: draft.deepseek_model.trim() || "deepseek-flash",
         openai_api_key: draft.openai_api_key.trim(),
         openai_base_url:
           draft.openai_base_url.trim() || "https://api.openai.com/v1",
@@ -383,11 +398,11 @@ export function SettingsView({
             </span>
           </div>
 
-          {/* 3-Segment Provider Tabs */}
+          {/* 4-Segment Provider Tabs */}
           <div
             role="tablist"
             aria-label="选择模型服务商"
-            className="grid grid-cols-3 gap-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-well)] p-1"
+            className="grid grid-cols-4 gap-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-well)] p-1"
           >
             {PROVIDER_TABS.map((tab) => {
               const selected = activeTab === tab.id;
@@ -403,7 +418,7 @@ export function SettingsView({
                     updateDraft("provider", tab.id);
                     setTestResult(null);
                   }}
-                  className={`gloss-transition gloss-focus flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-2 text-[12px] font-medium ${
+                  className={`gloss-transition gloss-focus flex h-7 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[7px] px-1.5 text-[11.5px] font-medium ${
                     selected
                       ? "border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--ink-primary)] shadow-[0_1px_2px_oklch(0.15_0.01_250/0.08)]"
                       : "border border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -413,7 +428,7 @@ export function SettingsView({
                   {configured && (
                     <span
                       title="已配置"
-                      className={`h-1.5 w-1.5 rounded-full ${
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                         selected ? "bg-[var(--accent)]" : "bg-[var(--ink-tertiary)]"
                       }`}
                     />
@@ -677,6 +692,116 @@ export function SettingsView({
                     spellCheck={false}
                     className="gloss-transition gloss-focus h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 font-mono text-[12px] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
                   />
+                </div>
+              </>
+            )}
+
+            {activeTab === "deepseek" && (
+              <>
+                {renderApiKeyField(
+                  "deepseek",
+                  draft.deepseek_api_key,
+                  (val) => updateDraft("deepseek_api_key", val),
+                  "sk-..."
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="block text-[12px] font-medium text-[var(--ink-secondary)]">
+                    模型
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {DEEPSEEK_MODELS.map((preset) => {
+                      const active = draft.deepseek_model === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => updateDraft("deepseek_model", preset.id)}
+                          className={`gloss-transition gloss-focus flex cursor-pointer flex-col items-start rounded-[8px] border px-2.5 py-1.5 text-left ${
+                            active
+                              ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]"
+                          }`}
+                        >
+                          <span
+                            className={`text-[12.5px] font-semibold ${
+                              active
+                                ? "text-[var(--accent)]"
+                                : "text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            {preset.name}
+                          </span>
+                          <span className="text-[11px] text-[var(--ink-secondary)]">
+                            {preset.note}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={draft.deepseek_model}
+                    onChange={(e) => updateDraft("deepseek_model", e.target.value)}
+                    placeholder="deepseek-flash"
+                    spellCheck={false}
+                    className="gloss-transition gloss-focus h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 font-mono text-[12px] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-[12px] font-medium text-[var(--ink-secondary)]">
+                    Base URL
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.deepseek_base_url}
+                    onChange={(e) => updateDraft("deepseek_base_url", e.target.value)}
+                    placeholder="https://api.deepseek.com"
+                    spellCheck={false}
+                    className="gloss-transition gloss-focus h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 font-mono text-[12px] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                </div>
+
+                {/* Disable Thinking Toggle */}
+                <div className="flex items-start justify-between gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2">
+                  <div className="space-y-0.5">
+                    <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">
+                      关闭深度思考
+                    </div>
+                    <p className="m-0 text-[11.5px] leading-[1.45] text-[var(--ink-secondary)]">
+                      默认开启。显式发送{" "}
+                      <code className="font-mono text-[11px]">
+                        thinking: disabled
+                      </code>
+                      ，使 DeepSeek V4.1 Flash 以无思考模式直出译文，降低首字延迟。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.deepseek_disable_thinking}
+                    aria-label="关闭深度思考"
+                    onClick={() =>
+                      updateDraft(
+                        "deepseek_disable_thinking",
+                        !draft.deepseek_disable_thinking
+                      )
+                    }
+                    className={`gloss-transition gloss-focus relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border ${
+                      draft.deepseek_disable_thinking
+                        ? "border-transparent bg-[var(--accent)]"
+                        : "border-[var(--border-strong)] bg-[var(--bg-well)]"
+                    }`}
+                  >
+                    <span
+                      className={`gloss-transition block h-3.5 w-3.5 rounded-full shadow-xs ${
+                        draft.deepseek_disable_thinking
+                          ? "translate-x-[18px] bg-[var(--accent-ink)]"
+                          : "translate-x-[2px] bg-[var(--ink-secondary)]"
+                      }`}
+                    />
+                  </button>
                 </div>
               </>
             )}
