@@ -204,14 +204,6 @@ export const CHANNEL_PRESETS: readonly ChannelPreset[] = [
     subtitle: "DeepSeek 官方 · 无思考极速",
   },
   {
-    id: "deepseek:deepseek-v4-pro",
-    label: "DeepSeek V4 Pro",
-    shortLabel: "DeepSeek Pro",
-    provider: "deepseek",
-    model: "deepseek-v4-pro",
-    subtitle: "DeepSeek 官方 · 精细润色",
-  },
-  {
     id: "google_web:google-web",
     label: "Google 翻译",
     shortLabel: "Google",

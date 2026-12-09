@@ -37,7 +37,7 @@ Desktop translators tend to grow heavy over time — bundling local OCR models, 
 - **Native selection capture**: reads selected text directly via **Windows UI Automation (`IUIAutomation`)** or **macOS Accessibility (`AXUIElement`)** without touching the clipboard, falling back to a lossless snapshot/restore `Ctrl+C` / `Cmd+C` capture (preserving pasteboard contents) when an app does not expose accessibility text ranges.
 - **Non-intrusive floating trigger**: optional global drag/double-click detection (`WH_MOUSE_LL` on Windows, passive `CGEventTap` on macOS) shows a non-activating floating button beside the cursor without stealing window focus, and dismisses automatically on click, outside click/scroll, or idle timeout.
 - **Menu bar & fullscreen friendly**: lives quietly in the Windows system tray or macOS menu bar (`ActivationPolicy::Accessory` template icon) and floats cleanly above macOS fullscreen Spaces without switching desktops.
-- **Parallel multi-channel comparison**: run **Claude Haiku 5.5 / Sonnet 5.5**, **Gemini 4 Hydrogen / 3.5 Flash-Lite**, **DeepSeek V4.1 Flash / V4 Pro (official API)**, **Google Translate (free, no key)**, and any **OpenAI-compatible endpoint** concurrently in stacked collapsible cards with per-card streaming, copy, and retry.
+- **Parallel multi-channel comparison**: run **Claude Haiku 5.5 / Sonnet 5.5**, **Gemini 4 Hydrogen / 3.5 Flash-Lite**, **DeepSeek V4.1 Flash (official API)**, **Google Translate (free, no key)**, and any **OpenAI-compatible endpoint** concurrently in stacked collapsible cards with per-card streaming, copy, and retry.
 - **Zero-thinking fast path**: explicitly sends `thinking: { "type": "disabled" }` + `output_config.effort: "low"` for Claude Haiku 5.5, `thinking: { "type": "disabled" }` for DeepSeek V4.1 Flash (`deepseek-flash`), and valid `thinkingLevel` settings for Gemini 3.x/4.x, with collision-safe `<source_text>` data boundaries to prevent LLMs from mistaking selected text for instructions.
 - **Local cache & searchable history**: persists multi-channel results locally (`%APPDATA%\zleo\gloss\data\history.json`) for instant 0 ms cache hits on repeat lookups, full-text search across source and translations, pinning, and single-card force refresh.
 - **Equal-class Light, Dark & System themes**: restrained Paper-Ink palette in OKLCH semantic tokens, HiDPI multi-monitor clamping, and a ~5 MB standalone Windows binary.
@@ -50,7 +50,7 @@ Desktop translators tend to grow heavy over time — bundling local OCR models, 
 | :--- | :--- | :---: | :---: |
 | **Anthropic Messages API** | `claude-haiku-5-5` (default, thinking disabled), `claude-sonnet-5-5` | Yes | Direct SSE |
 | **Google AI Studio (Gemini)** | `gemini-4-hydrogen` (`LOW`+), `gemini-3.5-flash-lite` (`MINIMAL` / 0 thought tokens) | Yes | Direct SSE |
-| **DeepSeek Official API** | `deepseek-flash` (DeepSeek V4.1 Flash, default no-thinking `thinking.type = "disabled"`), `deepseek-v4-pro` | Yes | Direct SSE |
+| **DeepSeek Official API** | `deepseek-flash` (DeepSeek V4.1 Flash, default no-thinking `thinking.type = "disabled"`) | Yes | Direct SSE |
 | **Google Translate Web** | `google-web` (sentences + short-word IPA & dictionary POS) | **No** | Instant |
 | **OpenAI-Compatible** | Any `/v1/chat/completions` endpoint (OpenAI, Ollama, local gateways) | Optional for localhost | Direct SSE |
 

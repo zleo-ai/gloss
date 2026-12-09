@@ -381,7 +381,6 @@ pub fn parse_channel_spec(spec: &str, cfg: &AppConfig) -> (String, String, Strin
         ("gemini", "gemini-4-hydrogen") => "Hydrogen".to_string(),
         ("gemini", "gemini-3.5-flash-lite") => "Flash-Lite".to_string(),
         ("deepseek", "deepseek-flash") => "DeepSeek V4.1 Flash".to_string(),
-        ("deepseek", "deepseek-v4-pro") => "DeepSeek V4 Pro".to_string(),
         ("openai_compat", m) if !m.is_empty() => m.to_string(),
         ("openai_compat", _) => "Custom".to_string(),
         (_, m) if !m.is_empty() => m.to_string(),
@@ -587,14 +586,6 @@ mod tests {
                 "deepseek".to_string(),
                 "deepseek-flash".to_string(),
                 "DeepSeek V4.1 Flash".to_string()
-            )
-        );
-        assert_eq!(
-            parse_channel_spec("deepseek:deepseek-v4-pro", &cfg),
-            (
-                "deepseek".to_string(),
-                "deepseek-v4-pro".to_string(),
-                "DeepSeek V4 Pro".to_string()
             )
         );
         assert_eq!(

@@ -61,7 +61,6 @@ const GEMINI_MODELS: readonly { id: string; name: string; note: string }[] = [
 
 const DEEPSEEK_MODELS: readonly { id: string; name: string; note: string }[] = [
   { id: "deepseek-flash", name: "V4.1 Flash", note: "无思考极速 · 默认推荐" },
-  { id: "deepseek-v4-pro", name: "V4 Pro", note: "复杂长句与精细润色" },
 ] as const;
 
 const GEMINI_THINKING_OPTIONS: readonly { value: GeminiThinkingLevel; label: string }[] = [
@@ -718,7 +717,7 @@ export function SettingsView({
                   <label className="block text-[12px] font-medium text-[var(--ink-secondary)]">
                     模型
                   </label>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="space-y-1.5">
                     {DEEPSEEK_MODELS.map((preset) => {
                       const active = draft.deepseek_model === preset.id;
                       return (
@@ -726,23 +725,28 @@ export function SettingsView({
                           key={preset.id}
                           type="button"
                           onClick={() => updateDraft("deepseek_model", preset.id)}
-                          className={`gloss-transition gloss-focus flex cursor-pointer flex-col items-start rounded-[8px] border px-2.5 py-1.5 text-left ${
+                          className={`gloss-transition gloss-focus flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border px-2.5 py-2 text-left ${
                             active
                               ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
                               : "border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]"
                           }`}
                         >
-                          <span
-                            className={`text-[12.5px] font-semibold ${
-                              active
-                                ? "text-[var(--accent)]"
-                                : "text-[var(--ink-primary)]"
-                            }`}
-                          >
-                            {preset.name}
-                          </span>
-                          <span className="text-[11px] text-[var(--ink-secondary)]">
-                            {preset.note}
+                          <div className="flex min-w-0 flex-col">
+                            <span
+                              className={`text-[12.5px] font-semibold ${
+                                active
+                                  ? "text-[var(--accent)]"
+                                  : "text-[var(--ink-primary)]"
+                              }`}
+                            >
+                              {preset.name}
+                            </span>
+                            <span className="text-[11px] text-[var(--ink-secondary)]">
+                              {preset.note}
+                            </span>
+                          </div>
+                          <span className="shrink-0 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ink-secondary)]">
+                            {preset.id}
                           </span>
                         </button>
                       );
