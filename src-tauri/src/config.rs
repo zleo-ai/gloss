@@ -28,6 +28,14 @@ fn default_gemini_thinking_level() -> String {
     "low".to_string()
 }
 
+fn default_deepseek_base_url() -> String {
+    "https://api.deepseek.com".to_string()
+}
+
+fn default_deepseek_model() -> String {
+    "deepseek-flash".to_string()
+}
+
 fn default_openai_base_url() -> String {
     "https://api.openai.com/v1".to_string()
 }
@@ -92,6 +100,14 @@ pub struct AppConfig {
     #[serde(default = "default_gemini_thinking_level")]
     pub gemini_thinking_level: String,
     #[serde(default = "default_empty")]
+    pub deepseek_api_key: String,
+    #[serde(default = "default_deepseek_base_url")]
+    pub deepseek_base_url: String,
+    #[serde(default = "default_deepseek_model")]
+    pub deepseek_model: String,
+    #[serde(default = "default_true")]
+    pub deepseek_disable_thinking: bool,
+    #[serde(default = "default_empty")]
     pub openai_api_key: String,
     #[serde(default = "default_openai_base_url")]
     pub openai_base_url: String,
@@ -132,6 +148,10 @@ impl fmt::Debug for AppConfig {
             .field("gemini_base_url", &self.gemini_base_url)
             .field("gemini_model", &self.gemini_model)
             .field("gemini_thinking_level", &self.gemini_thinking_level)
+            .field("deepseek_api_key", &mask(&self.deepseek_api_key))
+            .field("deepseek_base_url", &self.deepseek_base_url)
+            .field("deepseek_model", &self.deepseek_model)
+            .field("deepseek_disable_thinking", &self.deepseek_disable_thinking)
             .field("openai_api_key", &mask(&self.openai_api_key))
             .field("openai_base_url", &self.openai_base_url)
             .field("openai_model", &self.openai_model)
@@ -161,6 +181,10 @@ impl Default for AppConfig {
             gemini_base_url: default_gemini_base_url(),
             gemini_model: default_gemini_model(),
             gemini_thinking_level: default_gemini_thinking_level(),
+            deepseek_api_key: default_empty(),
+            deepseek_base_url: default_deepseek_base_url(),
+            deepseek_model: default_deepseek_model(),
+            deepseek_disable_thinking: default_true(),
             openai_api_key: default_empty(),
             openai_base_url: default_openai_base_url(),
             openai_model: default_openai_model(),
@@ -266,6 +290,7 @@ pub fn active_api_key_configured_for(cfg: &AppConfig, provider: &str) -> bool {
         "google_web" | "google" => true,
         "anthropic" => !cfg.anthropic_api_key.trim().is_empty(),
         "gemini" => !cfg.gemini_api_key.trim().is_empty(),
+        "deepseek" => !cfg.deepseek_api_key.trim().is_empty(),
         "openai_compat" | "openai" => {
             !cfg.openai_api_key.trim().is_empty() || is_local_openai_base_url(&cfg.openai_base_url)
         }
@@ -296,6 +321,14 @@ pub fn active_model_for(cfg: &AppConfig, provider: &str) -> String {
                 m.to_string()
             }
         }
+        "deepseek" => {
+            let m = cfg.deepseek_model.trim();
+            if m.is_empty() {
+                default_deepseek_model()
+            } else {
+                m.to_string()
+            }
+        }
         "google_web" | "google" => "google-web".to_string(),
         "openai_compat" | "openai" => {
             let m = cfg.openai_model.trim();
@@ -321,6 +354,7 @@ pub fn parse_channel_spec(spec: &str, cfg: &AppConfig) -> (String, String, Strin
     let provider = match raw_provider.to_ascii_lowercase().as_str() {
         "anthropic" => "anthropic".to_string(),
         "gemini" => "gemini".to_string(),
+        "deepseek" => "deepseek".to_string(),
         "google_web" | "google" => "google_web".to_string(),
         "openai_compat" | "openai" => "openai_compat".to_string(),
         other => other.to_string(),
@@ -346,6 +380,8 @@ pub fn parse_channel_spec(spec: &str, cfg: &AppConfig) -> (String, String, Strin
         ("anthropic", "claude-sonnet-5-5") => "Sonnet 5.5".to_string(),
         ("gemini", "gemini-4-hydrogen") => "Hydrogen".to_string(),
         ("gemini", "gemini-3.5-flash-lite") => "Flash-Lite".to_string(),
+        ("deepseek", "deepseek-flash") => "DeepSeek V4.1 Flash".to_string(),
+        ("deepseek", "deepseek-v4-pro") => "DeepSeek V4 Pro".to_string(),
         ("openai_compat", m) if !m.is_empty() => m.to_string(),
         ("openai_compat", _) => "Custom".to_string(),
         (_, m) if !m.is_empty() => m.to_string(),
@@ -371,6 +407,10 @@ mod tests {
         assert_eq!(cfg.gemini_base_url, "https://generativelanguage.googleapis.com");
         assert_eq!(cfg.gemini_model, "gemini-4-hydrogen");
         assert_eq!(cfg.gemini_thinking_level, "low");
+        assert_eq!(cfg.deepseek_api_key, "");
+        assert_eq!(cfg.deepseek_base_url, "https://api.deepseek.com");
+        assert_eq!(cfg.deepseek_model, "deepseek-flash");
+        assert!(cfg.deepseek_disable_thinking);
         assert_eq!(cfg.openai_api_key, "");
         assert_eq!(cfg.openai_base_url, "https://api.openai.com/v1");
         assert_eq!(cfg.openai_model, "gpt-4o-mini");
@@ -410,6 +450,9 @@ mod tests {
         assert!(!partial.always_on_top);
         assert_eq!(partial.anthropic_model, "claude-haiku-5-5");
         assert!(partial.anthropic_disable_thinking);
+        assert_eq!(partial.deepseek_base_url, "https://api.deepseek.com");
+        assert_eq!(partial.deepseek_model, "deepseek-flash");
+        assert!(partial.deepseek_disable_thinking);
         assert_eq!(partial.hotkey_translate, "Alt+D");
         assert!(partial.mouse_selection_enabled);
         assert_eq!(
@@ -428,11 +471,13 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.anthropic_api_key = "sk-ant-secret-value-123".to_string();
         cfg.gemini_api_key = "AIza-secret-value-456".to_string();
+        cfg.deepseek_api_key = "sk-ds-secret-value-999".to_string();
         cfg.openai_api_key = "sk-openai-secret-789".to_string();
 
         let rendered = format!("{cfg:?}");
         assert!(!rendered.contains("sk-ant-secret"));
         assert!(!rendered.contains("AIza-secret"));
+        assert!(!rendered.contains("sk-ds-secret"));
         assert!(!rendered.contains("sk-openai-secret"));
         assert!(rendered.contains("[REDACTED]"));
     }
@@ -477,6 +522,12 @@ mod tests {
         cfg.gemini_api_key = "gem-key".to_string();
         assert!(active_api_key_configured(&cfg));
         assert_eq!(active_model_for(&cfg, "gemini"), "gemini-4-hydrogen");
+
+        cfg.provider = "deepseek".to_string();
+        assert!(!active_api_key_configured(&cfg));
+        cfg.deepseek_api_key = "ds-key".to_string();
+        assert!(active_api_key_configured(&cfg));
+        assert_eq!(active_model_for(&cfg, "deepseek"), "deepseek-flash");
 
         cfg.provider = "openai_compat".to_string();
         assert!(!active_api_key_configured(&cfg));
@@ -528,6 +579,30 @@ mod tests {
                 "gemini".to_string(),
                 "gemini-3.5-flash-lite".to_string(),
                 "Flash-Lite".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("deepseek:deepseek-flash", &cfg),
+            (
+                "deepseek".to_string(),
+                "deepseek-flash".to_string(),
+                "DeepSeek V4.1 Flash".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("deepseek:deepseek-v4-pro", &cfg),
+            (
+                "deepseek".to_string(),
+                "deepseek-v4-pro".to_string(),
+                "DeepSeek V4 Pro".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("deepseek", &cfg),
+            (
+                "deepseek".to_string(),
+                "deepseek-flash".to_string(),
+                "DeepSeek V4.1 Flash".to_string()
             )
         );
         assert_eq!(

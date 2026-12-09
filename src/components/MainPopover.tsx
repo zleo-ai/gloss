@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CopyIcon,
+  DeepSeekIcon,
   DiamondIcon,
   GlobeIcon,
   HistoryIcon,
@@ -145,6 +146,8 @@ function ChannelServiceBadge({ provider }: { provider: ProviderId }) {
         <MarginaliaIcon size={11} className="text-[var(--accent)]" />
       ) : provider === "gemini" ? (
         <DiamondIcon size={11} />
+      ) : provider === "deepseek" ? (
+        <DeepSeekIcon size={11} />
       ) : provider === "google_web" ? (
         <GlobeIcon size={11} />
       ) : (
@@ -627,6 +630,8 @@ export function MainPopover({
       patch.anthropic_model = preset.model;
     } else if (preset.provider === "gemini" && preset.model) {
       patch.gemini_model = preset.model;
+    } else if (preset.provider === "deepseek" && preset.model) {
+      patch.deepseek_model = preset.model;
     }
 
     const nextCfg = await persistPatch(patch);
@@ -901,7 +906,7 @@ export function MainPopover({
                   <div
                     role="menu"
                     aria-label="勾选对比翻译渠道"
-                    className="gloss-popover-menu gloss-menu-enter absolute left-0 top-[30px] z-30 w-[264px] rounded-[11px] p-1.5"
+                    className="gloss-popover-menu gloss-menu-enter gloss-scroll absolute left-0 top-[30px] z-30 max-h-[436px] w-[264px] overflow-y-auto rounded-[11px] p-1.5"
                   >
                     <div className="flex items-center justify-between px-2 pt-0.5 pb-1.5 text-[10.5px] text-[var(--ink-tertiary)]">
                       <span>多渠道并行对比（至少选 1 项）</span>

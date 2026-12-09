@@ -103,6 +103,18 @@ export function DiamondIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+/**
+ * DeepSeek geometric whale-wave emblem at matching 1.5px stroke weight.
+ */
+export function DeepSeekIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size)} {...props}>
+      <path d="M3.5 14.2c0-3.9 3.1-6.7 7.3-6.7 3.2 0 5.4 1.6 6.2 4.3l3-2.3c.5 1.8-.2 3.8-1.5 4.9 1 .6 1.6 1.6 1.7 2.6-1.5-.2-2.8-.8-3.8-1.6-1.3 1-3.1 1.6-5.6 1.6-4.2 0-7.3-1.1-7.3-2.8Z" />
+      <circle cx="8.3" cy="12" r="0.9" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function PinIcon({
   size = 15,
   pinned = false,
