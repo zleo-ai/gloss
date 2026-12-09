@@ -1,0 +1,33 @@
+name: Public Boundary Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  public-boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan tracked files for private/internal leaks
+        run: |
+          set -euo pipefail
+          PATTERNS='(EOS-[0-9]{2,}|MER-[0-9]{2,}|C:\\Users\\|/home/maple/|1Password|op\.cmd|sk-ant-api0[0-9A-Za-z_-]{16,}|AIzaSy[0-9A-Za-z_-]{20,}|ops_[A-Za-z0-9]{20,})'
+          if git grep -nE "$PATTERNS" -- ':!.github/workflows/public-boundary.yml'; then
+            echo "ERROR: Private or secret pattern found in tracked files."
+            exit 1
+          fi
+          echo "Tracked file boundary scan passed."
+
+      - name: Scan commit messages for internal card IDs
+        run: |
+          set -euo pipefail
+          if git log --format='%H %s %b' | grep -E '(EOS-[0-9]{2,}|MER-[0-9]{2,})'; then
+            echo "ERROR: Internal task card ID found in commit history."
+            exit 1
+          fi
+          echo "Commit message boundary scan passed."

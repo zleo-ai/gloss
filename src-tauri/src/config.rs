@@ -1,0 +1,580 @@
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+
+fn default_provider() -> String {
+    "anthropic".to_string()
+}
+
+fn default_anthropic_base_url() -> String {
+    "https://api.anthropic.com".to_string()
+}
+
+fn default_anthropic_model() -> String {
+    "claude-haiku-5-5".to_string()
+}
+
+fn default_gemini_base_url() -> String {
+    "https://generativelanguage.googleapis.com".to_string()
+}
+
+fn default_gemini_model() -> String {
+    "gemini-4-hydrogen".to_string()
+}
+
+fn default_gemini_thinking_level() -> String {
+    "low".to_string()
+}
+
+fn default_openai_base_url() -> String {
+    "https://api.openai.com/v1".to_string()
+}
+
+fn default_openai_model() -> String {
+    "gpt-4o-mini".to_string()
+}
+
+fn default_target_lang() -> String {
+    "auto".to_string()
+}
+
+fn default_mode() -> String {
+    "translate".to_string()
+}
+
+fn default_hotkey_translate() -> String {
+    "Alt+D".to_string()
+}
+
+fn default_hotkey_toggle() -> String {
+    "Alt+T".to_string()
+}
+
+fn default_theme() -> String {
+    "system".to_string()
+}
+
+fn default_enabled_channels() -> Vec<String> {
+    vec![
+        "anthropic:claude-haiku-5-5".to_string(),
+        "google_web:google-web".to_string(),
+    ]
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_empty() -> String {
+    String::new()
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default = "default_provider")]
+    pub provider: String,
+    #[serde(default = "default_empty")]
+    pub anthropic_api_key: String,
+    #[serde(default = "default_anthropic_base_url")]
+    pub anthropic_base_url: String,
+    #[serde(default = "default_anthropic_model")]
+    pub anthropic_model: String,
+    #[serde(default = "default_true")]
+    pub anthropic_disable_thinking: bool,
+    #[serde(default = "default_empty")]
+    pub gemini_api_key: String,
+    #[serde(default = "default_gemini_base_url")]
+    pub gemini_base_url: String,
+    #[serde(default = "default_gemini_model")]
+    pub gemini_model: String,
+    #[serde(default = "default_gemini_thinking_level")]
+    pub gemini_thinking_level: String,
+    #[serde(default = "default_empty")]
+    pub openai_api_key: String,
+    #[serde(default = "default_openai_base_url")]
+    pub openai_base_url: String,
+    #[serde(default = "default_openai_model")]
+    pub openai_model: String,
+    #[serde(default = "default_target_lang")]
+    pub target_lang: String,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    #[serde(default = "default_hotkey_translate")]
+    pub hotkey_translate: String,
+    #[serde(default = "default_hotkey_toggle")]
+    pub hotkey_toggle: String,
+    #[serde(default = "default_true")]
+    pub mouse_selection_enabled: bool,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_true")]
+    pub always_on_top: bool,
+    #[serde(default = "default_enabled_channels")]
+    pub enabled_channels: Vec<String>,
+    #[serde(default = "default_true")]
+    pub cache_enabled: bool,
+    #[serde(default = "default_true")]
+    pub history_enabled: bool,
+}
+
+impl fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mask = |k: &str| if k.trim().is_empty() { "" } else { "[REDACTED]" };
+        f.debug_struct("AppConfig")
+            .field("provider", &self.provider)
+            .field("anthropic_api_key", &mask(&self.anthropic_api_key))
+            .field("anthropic_base_url", &self.anthropic_base_url)
+            .field("anthropic_model", &self.anthropic_model)
+            .field("anthropic_disable_thinking", &self.anthropic_disable_thinking)
+            .field("gemini_api_key", &mask(&self.gemini_api_key))
+            .field("gemini_base_url", &self.gemini_base_url)
+            .field("gemini_model", &self.gemini_model)
+            .field("gemini_thinking_level", &self.gemini_thinking_level)
+            .field("openai_api_key", &mask(&self.openai_api_key))
+            .field("openai_base_url", &self.openai_base_url)
+            .field("openai_model", &self.openai_model)
+            .field("target_lang", &self.target_lang)
+            .field("mode", &self.mode)
+            .field("hotkey_translate", &self.hotkey_translate)
+            .field("hotkey_toggle", &self.hotkey_toggle)
+            .field("mouse_selection_enabled", &self.mouse_selection_enabled)
+            .field("theme", &self.theme)
+            .field("always_on_top", &self.always_on_top)
+            .field("enabled_channels", &self.enabled_channels)
+            .field("cache_enabled", &self.cache_enabled)
+            .field("history_enabled", &self.history_enabled)
+            .finish()
+    }
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            provider: default_provider(),
+            anthropic_api_key: default_empty(),
+            anthropic_base_url: default_anthropic_base_url(),
+            anthropic_model: default_anthropic_model(),
+            anthropic_disable_thinking: default_true(),
+            gemini_api_key: default_empty(),
+            gemini_base_url: default_gemini_base_url(),
+            gemini_model: default_gemini_model(),
+            gemini_thinking_level: default_gemini_thinking_level(),
+            openai_api_key: default_empty(),
+            openai_base_url: default_openai_base_url(),
+            openai_model: default_openai_model(),
+            target_lang: default_target_lang(),
+            mode: default_mode(),
+            hotkey_translate: default_hotkey_translate(),
+            hotkey_toggle: default_hotkey_toggle(),
+            mouse_selection_enabled: default_true(),
+            theme: default_theme(),
+            always_on_top: default_true(),
+            enabled_channels: default_enabled_channels(),
+            cache_enabled: default_true(),
+            history_enabled: default_true(),
+        }
+    }
+}
+
+pub fn config_path() -> PathBuf {
+    if let Some(dirs) = ProjectDirs::from("ai", "zleo", "gloss") {
+        dirs.config_dir().join("config.json")
+    } else {
+        PathBuf::from("gloss-config.json")
+    }
+}
+
+pub fn load_config() -> AppConfig {
+    load_config_from(&config_path())
+}
+
+fn load_config_from(path: &Path) -> AppConfig {
+    match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str::<AppConfig>(&raw).unwrap_or_default(),
+        Err(_) => AppConfig::default(),
+    }
+}
+
+pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
+    save_config_to(&config_path(), cfg)
+}
+
+fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建配置目录失败: {e}"))?;
+        }
+    }
+    let json = serde_json::to_string_pretty(cfg)
+        .map_err(|e| format!("序列化配置失败: {e}"))?;
+    std::fs::write(path, json).map_err(|e| format!("写入配置文件失败: {e}"))
+}
+
+fn is_cjk_ideograph(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x20000..=0x2A6DF
+            | 0x2A700..=0x2B73F
+            | 0x2B740..=0x2B81F
+            | 0x2B820..=0x2CEAF
+            | 0x2CEB0..=0x2EBEF
+    )
+}
+
+pub fn detect_target_lang(text: &str, configured: &str) -> &'static str {
+    match configured.trim().to_ascii_lowercase().as_str() {
+        "zh-cn" | "zh" | "zh-hans" => return "zh-CN",
+        "en" | "en-us" | "en-gb" => return "en",
+        "ja" | "jp" | "ja-jp" => return "ja",
+        _ => {}
+    }
+
+    let mut non_ws: usize = 0;
+    let mut cjk: usize = 0;
+    for ch in text.chars() {
+        if !ch.is_whitespace() {
+            non_ws += 1;
+            if is_cjk_ideograph(ch) {
+                cjk += 1;
+            }
+        }
+    }
+
+    if non_ws > 0 && cjk * 4 >= non_ws {
+        "en"
+    } else {
+        "zh-CN"
+    }
+}
+
+fn is_local_openai_base_url(base_url: &str) -> bool {
+    let lc = base_url.trim().to_ascii_lowercase();
+    lc.starts_with("http://localhost")
+        || lc.starts_with("http://127.0.0.1")
+        || lc.starts_with("http://[::1]")
+}
+
+#[allow(dead_code)]
+pub fn active_api_key_configured_for(cfg: &AppConfig, provider: &str) -> bool {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "google_web" | "google" => true,
+        "anthropic" => !cfg.anthropic_api_key.trim().is_empty(),
+        "gemini" => !cfg.gemini_api_key.trim().is_empty(),
+        "openai_compat" | "openai" => {
+            !cfg.openai_api_key.trim().is_empty() || is_local_openai_base_url(&cfg.openai_base_url)
+        }
+        _ => false,
+    }
+}
+
+#[allow(dead_code)]
+pub fn active_api_key_configured(cfg: &AppConfig) -> bool {
+    active_api_key_configured_for(cfg, &cfg.provider)
+}
+
+pub fn active_model_for(cfg: &AppConfig, provider: &str) -> String {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "anthropic" => {
+            let m = cfg.anthropic_model.trim();
+            if m.is_empty() {
+                default_anthropic_model()
+            } else {
+                m.to_string()
+            }
+        }
+        "gemini" => {
+            let m = cfg.gemini_model.trim();
+            if m.is_empty() {
+                default_gemini_model()
+            } else {
+                m.to_string()
+            }
+        }
+        "google_web" | "google" => "google-web".to_string(),
+        "openai_compat" | "openai" => {
+            let m = cfg.openai_model.trim();
+            if m.is_empty() {
+                default_openai_model()
+            } else {
+                m.to_string()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// Parses a channel spec (e.g. `"anthropic:claude-haiku-5-5"`, `"google_web:google-web"`,
+/// `"openai_compat:custom"`) into `(provider, model, display_label)`.
+pub fn parse_channel_spec(spec: &str, cfg: &AppConfig) -> (String, String, String) {
+    let trimmed = spec.trim();
+    let (raw_provider, raw_model) = match trimmed.split_once(':') {
+        Some((p, m)) => (p.trim(), Some(m.trim())),
+        None => (trimmed, None),
+    };
+
+    let provider = match raw_provider.to_ascii_lowercase().as_str() {
+        "anthropic" => "anthropic".to_string(),
+        "gemini" => "gemini".to_string(),
+        "google_web" | "google" => "google_web".to_string(),
+        "openai_compat" | "openai" => "openai_compat".to_string(),
+        other => other.to_string(),
+    };
+
+    let model = match provider.as_str() {
+        "google_web" => "google-web".to_string(),
+        _ => match raw_model {
+            Some(m)
+                if !m.is_empty()
+                    && !m.eq_ignore_ascii_case("custom")
+                    && !m.eq_ignore_ascii_case("default") =>
+            {
+                m.to_string()
+            }
+            _ => active_model_for(cfg, &provider),
+        },
+    };
+
+    let label = match (provider.as_str(), model.as_str()) {
+        ("google_web", _) => "Google 翻译".to_string(),
+        ("anthropic", "claude-haiku-5-5") => "Haiku 5.5".to_string(),
+        ("anthropic", "claude-sonnet-5-5") => "Sonnet 5.5".to_string(),
+        ("gemini", "gemini-4-hydrogen") => "Hydrogen".to_string(),
+        ("gemini", "gemini-3.5-flash-lite") => "Flash-Lite".to_string(),
+        ("openai_compat", m) if !m.is_empty() => m.to_string(),
+        ("openai_compat", _) => "Custom".to_string(),
+        (_, m) if !m.is_empty() => m.to_string(),
+        (p, _) => p.to_string(),
+    };
+
+    (provider, model, label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_matches_spec() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.provider, "anthropic");
+        assert_eq!(cfg.anthropic_api_key, "");
+        assert_eq!(cfg.anthropic_base_url, "https://api.anthropic.com");
+        assert_eq!(cfg.anthropic_model, "claude-haiku-5-5");
+        assert!(cfg.anthropic_disable_thinking);
+        assert_eq!(cfg.gemini_api_key, "");
+        assert_eq!(cfg.gemini_base_url, "https://generativelanguage.googleapis.com");
+        assert_eq!(cfg.gemini_model, "gemini-4-hydrogen");
+        assert_eq!(cfg.gemini_thinking_level, "low");
+        assert_eq!(cfg.openai_api_key, "");
+        assert_eq!(cfg.openai_base_url, "https://api.openai.com/v1");
+        assert_eq!(cfg.openai_model, "gpt-4o-mini");
+        assert_eq!(cfg.target_lang, "auto");
+        assert_eq!(cfg.mode, "translate");
+        assert_eq!(cfg.hotkey_translate, "Alt+D");
+        assert_eq!(cfg.hotkey_toggle, "Alt+T");
+        assert!(cfg.mouse_selection_enabled);
+        assert_eq!(cfg.theme, "system");
+        assert!(cfg.always_on_top);
+        assert_eq!(
+            cfg.enabled_channels,
+            vec![
+                "anthropic:claude-haiku-5-5".to_string(),
+                "google_web:google-web".to_string()
+            ]
+        );
+        assert!(cfg.cache_enabled);
+        assert!(cfg.history_enabled);
+    }
+
+    #[test]
+    fn partial_json_deserializes_with_safe_defaults() {
+        let empty: AppConfig = serde_json::from_str("{}").expect("empty object should deserialize");
+        assert_eq!(empty, AppConfig::default());
+
+        // Simulates upgrading a V1 config.json that does not have V1.2 fields yet
+        let v1_json = r#"{
+            "provider": "gemini",
+            "gemini_model": "gemini-3.5-flash-lite",
+            "always_on_top": false
+        }"#;
+        let partial: AppConfig =
+            serde_json::from_str(v1_json).expect("V1 config JSON should upgrade cleanly");
+        assert_eq!(partial.provider, "gemini");
+        assert_eq!(partial.gemini_model, "gemini-3.5-flash-lite");
+        assert!(!partial.always_on_top);
+        assert_eq!(partial.anthropic_model, "claude-haiku-5-5");
+        assert!(partial.anthropic_disable_thinking);
+        assert_eq!(partial.hotkey_translate, "Alt+D");
+        assert!(partial.mouse_selection_enabled);
+        assert_eq!(
+            partial.enabled_channels,
+            vec![
+                "anthropic:claude-haiku-5-5".to_string(),
+                "google_web:google-web".to_string()
+            ]
+        );
+        assert!(partial.cache_enabled);
+        assert!(partial.history_enabled);
+    }
+
+    #[test]
+    fn debug_impl_redacts_api_keys() {
+        let mut cfg = AppConfig::default();
+        cfg.anthropic_api_key = "sk-ant-secret-value-123".to_string();
+        cfg.gemini_api_key = "AIza-secret-value-456".to_string();
+        cfg.openai_api_key = "sk-openai-secret-789".to_string();
+
+        let rendered = format!("{cfg:?}");
+        assert!(!rendered.contains("sk-ant-secret"));
+        assert!(!rendered.contains("AIza-secret"));
+        assert!(!rendered.contains("sk-openai-secret"));
+        assert!(rendered.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn detect_target_lang_auto_cjk_ratio_and_explicit_overrides() {
+        assert_eq!(detect_target_lang("你好世界", "zh-CN"), "zh-CN");
+        assert_eq!(detect_target_lang("Hello world", "en"), "en");
+        assert_eq!(detect_target_lang("Hello world", "ja"), "ja");
+
+        assert_eq!(detect_target_lang("", "auto"), "zh-CN");
+        assert_eq!(detect_target_lang("   \n\t  ", "auto"), "zh-CN");
+        assert_eq!(detect_target_lang("ephemeral", "auto"), "zh-CN");
+        assert_eq!(detect_target_lang("Rust ownership model", "auto"), "zh-CN");
+        assert_eq!(detect_target_lang("人工智能助手", "auto"), "en");
+        assert_eq!(detect_target_lang("Rust 的所有权机制", "auto"), "en");
+
+        assert_eq!(detect_target_lang("abc中", "auto"), "en");
+        assert_eq!(detect_target_lang("abcd中", "auto"), "zh-CN");
+    }
+
+    #[test]
+    fn active_api_key_and_model_helpers() {
+        let mut cfg = AppConfig::default();
+        assert!(!active_api_key_configured(&cfg));
+        assert!(active_api_key_configured_for(&cfg, "google_web"));
+
+        cfg.provider = "google_web".to_string();
+        assert!(active_api_key_configured(&cfg));
+        assert_eq!(active_model_for(&cfg, "google_web"), "google-web");
+
+        cfg.provider = "anthropic".to_string();
+        cfg.anthropic_api_key = "   ".to_string();
+        assert!(!active_api_key_configured(&cfg));
+
+        cfg.anthropic_api_key = "test-key".to_string();
+        assert!(active_api_key_configured(&cfg));
+        assert_eq!(active_model_for(&cfg, "anthropic"), "claude-haiku-5-5");
+
+        cfg.provider = "gemini".to_string();
+        assert!(!active_api_key_configured(&cfg));
+        cfg.gemini_api_key = "gem-key".to_string();
+        assert!(active_api_key_configured(&cfg));
+        assert_eq!(active_model_for(&cfg, "gemini"), "gemini-4-hydrogen");
+
+        cfg.provider = "openai_compat".to_string();
+        assert!(!active_api_key_configured(&cfg));
+        cfg.openai_base_url = "http://127.0.0.1:11434/v1".to_string();
+        assert!(active_api_key_configured(&cfg));
+
+        cfg.openai_base_url = "https://api.openai.com/v1".to_string();
+        assert!(!active_api_key_configured(&cfg));
+        cfg.openai_api_key = "oa-key".to_string();
+        assert!(active_api_key_configured(&cfg));
+        assert_eq!(active_model_for(&cfg, "openai_compat"), "gpt-4o-mini");
+
+        cfg.anthropic_model = "   ".to_string();
+        assert_eq!(active_model_for(&cfg, "anthropic"), "claude-haiku-5-5");
+    }
+
+    #[test]
+    fn parse_channel_spec_handles_all_presets_and_custom_models() {
+        let mut cfg = AppConfig::default();
+        cfg.openai_model = "deepseek-chat".to_string();
+
+        assert_eq!(
+            parse_channel_spec("anthropic:claude-haiku-5-5", &cfg),
+            (
+                "anthropic".to_string(),
+                "claude-haiku-5-5".to_string(),
+                "Haiku 5.5".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("anthropic:claude-sonnet-5-5", &cfg),
+            (
+                "anthropic".to_string(),
+                "claude-sonnet-5-5".to_string(),
+                "Sonnet 5.5".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("gemini:gemini-4-hydrogen", &cfg),
+            (
+                "gemini".to_string(),
+                "gemini-4-hydrogen".to_string(),
+                "Hydrogen".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("gemini:gemini-3.5-flash-lite", &cfg),
+            (
+                "gemini".to_string(),
+                "gemini-3.5-flash-lite".to_string(),
+                "Flash-Lite".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("google_web:google-web", &cfg),
+            (
+                "google_web".to_string(),
+                "google-web".to_string(),
+                "Google 翻译".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("openai_compat:custom", &cfg),
+            (
+                "openai_compat".to_string(),
+                "deepseek-chat".to_string(),
+                "deepseek-chat".to_string()
+            )
+        );
+        assert_eq!(
+            parse_channel_spec("openai_compat:gpt-4o-mini", &cfg),
+            (
+                "openai_compat".to_string(),
+                "gpt-4o-mini".to_string(),
+                "gpt-4o-mini".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn save_and_load_config_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("gloss_cfg_test_{}", uuid::Uuid::new_v4()));
+        let file = dir.join("nested").join("config.json");
+
+        let mut cfg = AppConfig::default();
+        cfg.provider = "gemini".to_string();
+        cfg.theme = "dark".to_string();
+        cfg.always_on_top = false;
+        cfg.enabled_channels = vec![
+            "gemini:gemini-4-hydrogen".to_string(),
+            "google_web:google-web".to_string(),
+        ];
+        cfg.cache_enabled = false;
+
+        save_config_to(&file, &cfg).expect("save should succeed");
+        let loaded = load_config_from(&file);
+        assert_eq!(loaded, cfg);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

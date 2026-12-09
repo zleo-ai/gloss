@@ -1,0 +1,338 @@
+@import "tailwindcss";
+
+:root {
+  /* Paper-Ink Light Theme (Cool Alabaster & Warm Persimmon Marginalia) */
+  --bg-card: oklch(0.99 0.003 250);
+  --bg-well: oklch(0.965 0.004 250);
+  --bg-elevated: oklch(0.98 0.003 250);
+  --bg-hover: oklch(0.945 0.005 250);
+  --bg-active: oklch(0.92 0.007 250);
+
+  --border-hairline: oklch(0.90 0.006 250);
+  --border-strong: oklch(0.82 0.008 250);
+
+  --ink-primary: oklch(0.20 0.01 250);
+  --ink-secondary: oklch(0.50 0.01 250);
+  --ink-tertiary: oklch(0.62 0.009 250);
+
+  --accent: oklch(0.57 0.16 32);
+  --accent-hover: oklch(0.52 0.165 32);
+  --accent-soft: oklch(0.57 0.16 32 / 0.10);
+  --accent-border: oklch(0.57 0.16 32 / 0.28);
+  --accent-ink: oklch(0.99 0.003 40);
+
+  --trigger-bg: oklch(0.57 0.16 32);
+  --trigger-bg-hover: oklch(0.52 0.165 32);
+  --trigger-ink: oklch(0.99 0.003 40);
+  --trigger-ring: oklch(0.46 0.15 32 / 0.30);
+  --trigger-shadow: 0 1px 2.5px oklch(0.18 0.03 30 / 0.30);
+
+  --danger: oklch(0.54 0.19 25);
+  --danger-soft: oklch(0.54 0.19 25 / 0.09);
+  --danger-border: oklch(0.54 0.19 25 / 0.28);
+
+  --success: oklch(0.48 0.13 155);
+  --success-soft: oklch(0.48 0.13 155 / 0.10);
+  --success-border: oklch(0.48 0.13 155 / 0.28);
+
+  --code-bg: oklch(0.945 0.006 250);
+  --scrollbar-thumb: oklch(0.20 0.01 250 / 0.16);
+  --scrollbar-thumb-hover: oklch(0.20 0.01 250 / 0.30);
+
+  --shadow-card:
+    0 1px 3px oklch(0.20 0.01 250 / 0.08),
+    0 6px 16px oklch(0.20 0.01 250 / 0.09);
+  --shadow-popover:
+    0 4px 14px oklch(0.20 0.01 250 / 0.12),
+    0 1px 3px oklch(0.20 0.01 250 / 0.06);
+
+  --preview-stage: oklch(0.935 0.006 250);
+  --preview-grid: oklch(0.87 0.006 250 / 0.45);
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+
+  --ease-instrument: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 140ms;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-card: oklch(0.18 0.007 250);
+    --bg-well: oklch(0.22 0.008 250);
+    --bg-elevated: oklch(0.245 0.009 250);
+    --bg-hover: oklch(0.26 0.009 250);
+    --bg-active: oklch(0.295 0.01 250);
+
+    --border-hairline: oklch(0.29 0.008 250);
+    --border-strong: oklch(0.38 0.01 250);
+
+    --ink-primary: oklch(0.93 0.006 250);
+    --ink-secondary: oklch(0.66 0.008 250);
+    --ink-tertiary: oklch(0.54 0.008 250);
+
+    --accent: oklch(0.70 0.15 38);
+    --accent-hover: oklch(0.75 0.15 38);
+    --accent-soft: oklch(0.70 0.15 38 / 0.14);
+    --accent-border: oklch(0.70 0.15 38 / 0.34);
+    --accent-ink: oklch(0.16 0.01 35);
+
+    --trigger-bg: oklch(0.64 0.16 35);
+    --trigger-bg-hover: oklch(0.70 0.15 38);
+    --trigger-ink: oklch(0.985 0.004 45);
+    --trigger-ring: oklch(0.75 0.14 38 / 0.35);
+    --trigger-shadow: 0 1px 3px oklch(0.06 0.01 250 / 0.55);
+
+    --danger: oklch(0.72 0.17 24);
+    --danger-soft: oklch(0.72 0.17 24 / 0.13);
+    --danger-border: oklch(0.72 0.17 24 / 0.34);
+
+    --success: oklch(0.73 0.14 155);
+    --success-soft: oklch(0.73 0.14 155 / 0.13);
+    --success-border: oklch(0.73 0.14 155 / 0.32);
+
+    --code-bg: oklch(0.255 0.009 250);
+    --scrollbar-thumb: oklch(0.93 0.006 250 / 0.18);
+    --scrollbar-thumb-hover: oklch(0.93 0.006 250 / 0.34);
+
+    --shadow-card:
+      0 2px 6px oklch(0.04 0.005 250 / 0.45),
+      0 8px 20px oklch(0.04 0.005 250 / 0.52);
+    --shadow-popover:
+      0 6px 20px oklch(0.04 0.005 250 / 0.58),
+      0 1px 4px oklch(0.04 0.005 250 / 0.36);
+
+    --preview-stage: oklch(0.13 0.006 250);
+    --preview-grid: oklch(0.24 0.007 250 / 0.45);
+
+    color-scheme: dark;
+  }
+}
+
+[data-theme="dark"] {
+  --bg-card: oklch(0.18 0.007 250);
+  --bg-well: oklch(0.22 0.008 250);
+  --bg-elevated: oklch(0.245 0.009 250);
+  --bg-hover: oklch(0.26 0.009 250);
+  --bg-active: oklch(0.295 0.01 250);
+
+  --border-hairline: oklch(0.29 0.008 250);
+  --border-strong: oklch(0.38 0.01 250);
+
+  --ink-primary: oklch(0.93 0.006 250);
+  --ink-secondary: oklch(0.66 0.008 250);
+  --ink-tertiary: oklch(0.54 0.008 250);
+
+  --accent: oklch(0.70 0.15 38);
+  --accent-hover: oklch(0.75 0.15 38);
+  --accent-soft: oklch(0.70 0.15 38 / 0.14);
+  --accent-border: oklch(0.70 0.15 38 / 0.34);
+  --accent-ink: oklch(0.16 0.01 35);
+
+  --trigger-bg: oklch(0.64 0.16 35);
+  --trigger-bg-hover: oklch(0.70 0.15 38);
+  --trigger-ink: oklch(0.985 0.004 45);
+  --trigger-ring: oklch(0.75 0.14 38 / 0.35);
+  --trigger-shadow: 0 1px 3px oklch(0.06 0.01 250 / 0.55);
+
+  --danger: oklch(0.72 0.17 24);
+  --danger-soft: oklch(0.72 0.17 24 / 0.13);
+  --danger-border: oklch(0.72 0.17 24 / 0.34);
+
+  --success: oklch(0.73 0.14 155);
+  --success-soft: oklch(0.73 0.14 155 / 0.13);
+  --success-border: oklch(0.73 0.14 155 / 0.32);
+
+  --code-bg: oklch(0.255 0.009 250);
+  --scrollbar-thumb: oklch(0.93 0.006 250 / 0.18);
+  --scrollbar-thumb-hover: oklch(0.93 0.006 250 / 0.34);
+
+  --shadow-card:
+    0 2px 6px oklch(0.04 0.005 250 / 0.45),
+    0 8px 20px oklch(0.04 0.005 250 / 0.52);
+  --shadow-popover:
+    0 6px 20px oklch(0.04 0.005 250 / 0.58),
+    0 1px 4px oklch(0.04 0.005 250 / 0.36);
+
+  --preview-stage: oklch(0.13 0.006 250);
+  --preview-grid: oklch(0.24 0.007 250 / 0.45);
+
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  code,
+  pre,
+  kbd,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Precision Instrument Utility Classes */
+.gloss-transition {
+  transition-property: color, background-color, border-color, opacity, transform, box-shadow;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-instrument);
+}
+
+.gloss-focus:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.gloss-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-card);
+}
+
+.gloss-popover-menu {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-popover);
+}
+
+.gloss-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.gloss-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.gloss-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.gloss-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+.gloss-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+/* Streaming Persimmon Caret */
+@keyframes gloss-caret-blink {
+  0%,
+  48% {
+    opacity: 1;
+  }
+  52%,
+  100% {
+    opacity: 0.14;
+  }
+}
+
+.gloss-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background-color: var(--accent);
+  animation: gloss-caret-blink 900ms steps(1, end) infinite;
+}
+
+@keyframes gloss-pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.3;
+    transform: scale(0.84);
+  }
+}
+
+.gloss-pulse-dot {
+  animation: gloss-pulse-dot 1.1s var(--ease-instrument) infinite;
+}
+
+@keyframes gloss-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.gloss-spin {
+  animation: gloss-spin 800ms linear infinite;
+}
+
+@keyframes gloss-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gloss-menu-enter {
+  animation: gloss-fade-in var(--dur-fast) var(--ease-instrument) both;
+}
+
+/* Standalone Browser Preview Backdrop (never applied inside Tauri) */
+.gloss-preview-stage {
+  background-color: var(--preview-stage);
+  background-image: radial-gradient(var(--preview-grid) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gloss-transition,
+  .gloss-caret,
+  .gloss-pulse-dot,
+  .gloss-spin,
+  .gloss-menu-enter {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .gloss-caret,
+  .gloss-pulse-dot {
+    opacity: 1 !important;
+  }
+}
