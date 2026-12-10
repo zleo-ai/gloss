@@ -1,0 +1,83 @@
+name: Build macOS DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Rust macOS target (universal-apple-darwin or aarch64-apple-darwin)"
+        required: false
+        default: "universal-apple-darwin"
+        type: choice
+        options:
+          - universal-apple-darwin
+          - aarch64-apple-darwin
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "package.json"
+      - ".github/workflows/macos-dmg.yml"
+
+jobs:
+  build-dmg:
+    name: Build macOS DMG
+    runs-on: macos-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Resolve target triple
+        id: target
+        shell: bash
+        run: |
+          TARGET="${{ github.event.inputs.target || 'universal-apple-darwin' }}"
+          echo "triple=${TARGET}" >> "$GITHUB_OUTPUT"
+          if [ "$TARGET" = "universal-apple-darwin" ]; then
+            echo "rust_targets=aarch64-apple-darwin,x86_64-apple-darwin" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust_targets=${TARGET}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ steps.target.outputs.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build Tauri macOS DMG bundle
+        run: npx tauri build --target "${{ steps.target.outputs.triple }}" --bundles dmg
+
+      - name: Verify DMG artifact and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG_DIR="src-tauri/target/${{ steps.target.outputs.triple }}/release/bundle/dmg"
+          ls -lh "$DMG_DIR"
+          DMG_FILE=$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' | head -n 1)
+          if [ -z "$DMG_FILE" ] || [ ! -s "$DMG_FILE" ]; then
+            echo "ERROR: DMG file not found or empty in $DMG_DIR"
+            exit 1
+          fi
+          shasum -a 256 "$DMG_FILE"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gloss-macos-${{ steps.target.outputs.triple }}-dmg
+          path: src-tauri/target/${{ steps.target.outputs.triple }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 90

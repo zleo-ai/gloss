@@ -49,7 +49,7 @@
   --preview-stage: oklch(0.935 0.006 250);
   --preview-grid: oklch(0.87 0.006 250 / 0.45);
 
-  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-sans: "Segoe UI Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
 
   --ease-instrument: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -69,7 +69,7 @@
     --border-hairline: oklch(0.29 0.008 250);
     --border-strong: oklch(0.38 0.01 250);
 
-    --ink-primary: oklch(0.93 0.006 250);
+    --ink-primary: oklch(0.905 0.006 250);
     --ink-secondary: oklch(0.66 0.008 250);
     --ink-tertiary: oklch(0.54 0.008 250);
 
@@ -121,7 +121,7 @@
   --border-hairline: oklch(0.29 0.008 250);
   --border-strong: oklch(0.38 0.01 250);
 
-  --ink-primary: oklch(0.93 0.006 250);
+  --ink-primary: oklch(0.905 0.006 250);
   --ink-secondary: oklch(0.66 0.008 250);
   --ink-tertiary: oklch(0.54 0.008 250);
 
@@ -226,14 +226,35 @@
   box-shadow: var(--shadow-popover);
 }
 
-.gloss-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
+.gloss-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.gloss-fade-bottom {
+  background: linear-gradient(
+    to top,
+    var(--bg-card) 0%,
+    color-mix(in oklab, var(--bg-card) 78%, transparent) 46%,
+    transparent 100%
+  );
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .gloss-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 
 .gloss-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
+}
+
+.gloss-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .gloss-scroll::-webkit-scrollbar-track {

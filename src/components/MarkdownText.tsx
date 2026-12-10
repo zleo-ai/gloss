@@ -181,7 +181,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
         nodes.push(
           <code
             key={`${keyPrefix}-c-${tokenIdx++}`}
-            className="rounded-[4px] bg-[var(--code-bg)] px-1.5 py-[1px] font-mono text-[0.86em] text-[var(--ink-primary)]"
+            className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--code-bg)] px-1.5 py-[0.5px] font-mono text-[0.86em] text-[var(--ink-primary)]"
           >
             {code}
           </code>
@@ -299,7 +299,7 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
   ) : null;
 
   return (
-    <div className="space-y-2 text-[14.5px] leading-[1.68] text-[var(--ink-primary)] break-words">
+    <div className="flex flex-col gap-2.5 text-[13.5px] leading-[1.76] tracking-[0.006em] text-[var(--ink-primary)] break-words">
       {blocks.map((block, idx) => {
         const isLast = idx === lastIndex;
         const blockKey = `blk-${idx}`;
@@ -309,7 +309,7 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
             return (
               <pre
                 key={blockKey}
-                className="gloss-scroll overflow-x-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--code-bg)] px-3 py-2 font-mono text-[12.5px] leading-[1.55] text-[var(--ink-primary)]"
+                className="gloss-scroll overflow-x-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--code-bg)] px-3 py-2 font-mono text-[12px] leading-[1.58] text-[var(--ink-primary)]"
               >
                 <code>
                   {block.content}
@@ -322,8 +322,8 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
             return (
               <div
                 key={blockKey}
-                className="font-semibold tracking-[-0.01em] text-[var(--ink-primary)]"
-                style={{ fontSize: block.level === 1 ? "15px" : "14.5px" }}
+                className="pt-0.5 font-semibold tracking-[-0.01em] text-[var(--ink-primary)]"
+                style={{ fontSize: block.level === 1 ? "14.5px" : "14px" }}
               >
                 {renderInline(block.text, blockKey)}
                 {isLast && caret}
@@ -334,7 +334,7 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
             return (
               <div
                 key={blockKey}
-                className="inline-flex flex-wrap items-center gap-1.5 rounded-[6px] bg-[var(--bg-well)] px-2 py-0.5 font-mono text-[12.5px] leading-[1.5] text-[var(--ink-secondary)]"
+                className="inline-flex flex-wrap items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-well)] px-2 py-0.5 font-mono text-[12px] leading-[1.5] text-[var(--ink-secondary)]"
               >
                 <span>{block.text}</span>
                 {isLast && caret}
@@ -345,7 +345,7 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
             return (
               <blockquote
                 key={blockKey}
-                className="border-l-2 border-[var(--border-strong)] pl-2.5 text-[13.5px] leading-[1.6] text-[var(--ink-secondary)]"
+                className="flex flex-col gap-1.5 rounded-r-[6px] border-l-2 border-[var(--accent-border)] bg-[var(--bg-well)]/45 py-1.5 pr-2.5 pl-3 text-[13px] leading-[1.68] text-[var(--ink-secondary)]"
               >
                 {block.lines.map((line, lIdx) => (
                   <p key={`${blockKey}-q-${lIdx}`} className="m-0">
@@ -358,15 +358,15 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
 
           case "ul":
             return (
-              <ul key={blockKey} className="m-0 list-none space-y-1.5 pl-0">
+              <ul key={blockKey} className="m-0 flex list-none flex-col gap-1.5 pl-0.5">
                 {block.items.map((item, iIdx) => (
                   <li
                     key={`${blockKey}-ul-${iIdx}`}
-                    className="relative pl-3.5 text-[14px] leading-[1.64]"
+                    className="relative pl-3.5 text-[13.5px] leading-[1.72]"
                   >
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-[0.68em] h-[4.5px] w-[4.5px] rounded-full bg-[var(--accent)] opacity-75"
+                      className="absolute left-0 top-[0.74em] h-[4px] w-[4px] rounded-full bg-[var(--accent)] opacity-80"
                     />
                     {renderInline(item, `${blockKey}-ul-${iIdx}`)}
                     {isLast && iIdx === block.items.length - 1 && caret}
@@ -377,13 +377,13 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
 
           case "ol":
             return (
-              <ol key={blockKey} className="m-0 list-none space-y-1.5 pl-0">
+              <ol key={blockKey} className="m-0 flex list-none flex-col gap-1.5 pl-0.5">
                 {block.items.map((item, iIdx) => (
                   <li
                     key={`${blockKey}-ol-${iIdx}`}
-                    className="relative pl-5 text-[14px] leading-[1.64]"
+                    className="relative pl-5 text-[13.5px] leading-[1.72]"
                   >
-                    <span className="absolute left-0 top-[1px] font-mono text-[11.5px] text-[var(--ink-secondary)]">
+                    <span className="gloss-tabular absolute left-0 top-[1px] font-mono text-[11.5px] text-[var(--ink-secondary)]">
                       {iIdx + 1}.
                     </span>
                     {renderInline(item, `${blockKey}-ol-${iIdx}`)}
@@ -395,15 +395,17 @@ export function MarkdownText({ content, isStreaming = false }: MarkdownTextProps
 
           case "paragraph":
             return (
-              <p key={blockKey} className="m-0 whitespace-pre-wrap">
+              <div key={blockKey} className="flex flex-col gap-1.5">
                 {block.lines.map((line, lIdx) => (
-                  <span key={`${blockKey}-p-${lIdx}`}>
-                    {lIdx > 0 && <br />}
+                  <p
+                    key={`${blockKey}-p-${lIdx}`}
+                    className="m-0 whitespace-pre-wrap"
+                  >
                     {renderInline(line, `${blockKey}-p-${lIdx}`)}
-                  </span>
+                    {isLast && lIdx === block.lines.length - 1 && caret}
+                  </p>
                 ))}
-                {isLast && caret}
-              </p>
+              </div>
             );
         }
       })}

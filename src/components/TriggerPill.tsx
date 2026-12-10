@@ -24,9 +24,11 @@ export function TriggerPill() {
       <button
         type="button"
         onMouseDown={(event) => {
+          // Prevent stealing keyboard focus from the source application while pressing.
           event.preventDefault();
         }}
-        onClick={() => {
+        onClick={(event) => {
+          if (event.button !== 0) return;
           void triggerSelectionTranslate();
         }}
         title="用 Gloss 翻译选中文本"
