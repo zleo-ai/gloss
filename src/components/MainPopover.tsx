@@ -4,9 +4,11 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
+  CompressHeightIcon,
   CopyIcon,
   DeepSeekIcon,
   DiamondIcon,
+  ExpandHeightIcon,
   GlobeIcon,
   HistoryIcon,
   KeyIcon,
@@ -21,8 +23,11 @@ import {
   StopIcon,
   SunIcon,
 } from "./Icons";
+import {
+  ChannelResultBody,
+  MULTI_CHANNEL_CARD_MAX_HEIGHT_PX,
+} from "./ChannelResultBody";
 import { HistoryView } from "./HistoryView";
-import { MarkdownText } from "./MarkdownText";
 import { SettingsView } from "./SettingsView";
 import {
   cancelTranslation,
@@ -171,6 +176,8 @@ export function MainPopover({
   const [channelStates, setChannelStates] = useState<Record<string, ChannelCardState>>({});
   const [historyChannelOrder, setHistoryChannelOrder] = useState<string[] | null>(null);
   const [collapsedChannels, setCollapsedChannels] = useState<Record<string, boolean>>({});
+  const [expandedChannels, setExpandedChannels] = useState<Record<string, boolean>>({});
+  const [overflowingChannels, setOverflowingChannels] = useState<Record<string, boolean>>({});
   const [copiedChannelId, setCopiedChannelId] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
@@ -214,7 +221,7 @@ export function MainPopover({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    const clamped = Math.min(Math.max(el.scrollHeight, 44), 116);
+    const clamped = Math.min(Math.max(el.scrollHeight, 42), 96);
     el.style.height = `${clamped}px`;
   }, [sourceText, view]);
 
@@ -266,6 +273,8 @@ export function MainPopover({
           : getEffectiveChannels(cfg);
 
       setHistoryChannelOrder(null);
+      setExpandedChannels({});
+      setOverflowingChannels({});
       setGlobalError(null);
 
       const configuredChannels = targetChannels.filter(
@@ -689,9 +698,28 @@ export function MainPopover({
     setSourceText("");
     setChannelStates({});
     setHistoryChannelOrder(null);
+    setExpandedChannels({});
+    setOverflowingChannels({});
     setGlobalError(null);
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
+
+  const handleToggleExpand = (channelId: string) => {
+    setExpandedChannels((prev) => ({
+      ...prev,
+      [channelId]: !prev[channelId],
+    }));
+  };
+
+  const handleCardOverflowChange = useCallback(
+    (channelId: string, overflowing: boolean) => {
+      setOverflowingChannels((prev) => {
+        if (Boolean(prev[channelId]) === overflowing) return prev;
+        return { ...prev, [channelId]: overflowing };
+      });
+    },
+    []
+  );
 
   const handleCopyChannel = async (channelId: string, text: string) => {
     if (!text) return;
@@ -748,6 +776,8 @@ export function MainPopover({
     setChannelStates(restoredStates);
     setHistoryChannelOrder(order.length > 0 ? order : null);
     setCollapsedChannels({});
+    setExpandedChannels({});
+    setOverflowingChannels({});
     setView("main");
   };
 
@@ -770,7 +800,7 @@ export function MainPopover({
   ) => {
     if (card.status === "streaming") {
       return (
-        <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] text-[var(--accent)]">
+        <span className="gloss-tabular inline-flex items-center gap-1.5 font-mono text-[10.5px] text-[var(--accent)]">
           <span
             aria-hidden="true"
             className="gloss-pulse-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
@@ -796,7 +826,7 @@ export function MainPopover({
     if (card.status === "done") {
       if (card.from_cache) {
         return (
-          <span className="rounded-[4px] bg-[var(--success-soft)] px-1.5 py-[0.5px] font-mono text-[10.5px] font-medium text-[var(--success)]">
+          <span className="gloss-tabular rounded-[4px] bg-[var(--success-soft)] px-1.5 py-[0.5px] font-mono text-[10.5px] font-medium text-[var(--success)]">
             缓存 · 0ms
           </span>
         );
@@ -807,7 +837,7 @@ export function MainPopover({
           ? `TTFT ${card.ttft_ms}ms · ${total}ms`
           : `${total}ms`;
       return (
-        <span className="font-mono text-[10.5px] text-[var(--ink-secondary)]">
+        <span className="gloss-tabular font-mono text-[10.5px] text-[var(--ink-secondary)]">
           {metrics}
         </span>
       );
@@ -1086,8 +1116,8 @@ export function MainPopover({
                 }}
                 placeholder="输入或粘贴文本，Enter 翻译，Shift+Enter 换行…"
                 spellCheck={false}
-                className="gloss-scroll block w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[14px] leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
-                style={{ minHeight: "44px", maxHeight: "116px" }}
+                className="gloss-scroll block w-full resize-none bg-transparent px-3 pt-2 pb-1.5 text-[13.5px] leading-[1.6] text-[var(--ink-primary)]/90 placeholder:text-[var(--ink-tertiary)] focus:outline-none"
+                style={{ minHeight: "42px", maxHeight: "96px" }}
               />
 
               {/* Inline Language Pill + Mode Pill + Actions */}
@@ -1202,11 +1232,11 @@ export function MainPopover({
           </div>
 
           {/* Multi-Channel Comparison Stack */}
-          <main className="gloss-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-2.5">
+          <main className="gloss-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-2.5">
             {globalError && (
               <div
                 role="alert"
-                className="mb-2 flex items-start justify-between gap-2 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]"
+                className="mb-2 flex shrink-0 items-start justify-between gap-2 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]"
               >
                 <div className="flex min-w-0 items-start gap-1.5">
                   <AlertCircleIcon size={14} className="mt-0.5 shrink-0" />
@@ -1227,7 +1257,7 @@ export function MainPopover({
 
             <div
               className={
-                isSingleCard ? "flex min-h-full flex-col" : "space-y-2"
+                isSingleCard ? "flex min-h-0 flex-1 flex-col" : "space-y-2.5"
               }
             >
               {displayedChannelIds.map((channelId) => {
@@ -1236,15 +1266,20 @@ export function MainPopover({
                   channelStates[channelId] ?? createIdleCardState(channelId, config);
                 const configured = meta.configured;
                 const isCollapsed = Boolean(collapsedChannels[channelId]);
+                const isExpanded = Boolean(expandedChannels[channelId]);
+                const isOverflowing = Boolean(overflowingChannels[channelId]);
                 const isCopied = copiedChannelId === channelId;
                 const isCardStreaming = card.status === "streaming";
+                const hasResultContent = isCardStreaming || card.text.length > 0;
+                const showExpandToggle =
+                  !isSingleCard && !isCollapsed && hasResultContent && (isOverflowing || isExpanded);
 
                 return (
                   <section
                     key={channelId}
                     aria-label={`${card.label} 译文卡片`}
                     className={`flex flex-col overflow-hidden rounded-[11px] border border-[var(--border-hairline)] bg-[var(--bg-card)] ${
-                      isSingleCard && !isCollapsed ? "flex-1" : ""
+                      isSingleCard && !isCollapsed ? "min-h-0 flex-1" : ""
                     }`}
                   >
                     {/* 32px Card Header */}
@@ -1305,6 +1340,31 @@ export function MainPopover({
                           </button>
                         )}
 
+                        {showExpandToggle && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleExpand(channelId)}
+                            aria-pressed={isExpanded}
+                            aria-label={
+                              isExpanded
+                                ? `恢复 ${card.label} 限高滚动`
+                                : `展开 ${card.label} 完整译文`
+                            }
+                            title={isExpanded ? "恢复限高滚动" : "展开完整译文"}
+                            className={`gloss-transition gloss-focus flex h-[22px] w-[22px] cursor-pointer items-center justify-center rounded-[5px] ${
+                              isExpanded
+                                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                                : "text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            {isExpanded ? (
+                              <CompressHeightIcon size={12.5} />
+                            ) : (
+                              <ExpandHeightIcon size={12.5} />
+                            )}
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => handleToggleCollapse(channelId)}
@@ -1324,13 +1384,9 @@ export function MainPopover({
                     </div>
 
                     {/* Card Body */}
-                    {!isCollapsed && (
-                      <div
-                        className={`flex flex-1 flex-col ${
-                          isSingleCard ? "px-3 py-2.5" : "px-3 py-2"
-                        }`}
-                      >
-                        {card.status === "error" && card.error ? (
+                    {!isCollapsed &&
+                      (card.status === "error" && card.error ? (
+                        <div className="px-3 py-2.5">
                           <div
                             role="alert"
                             className="space-y-2 rounded-[8px] border border-[var(--danger-border)] bg-[var(--danger-soft)] p-2.5 text-[var(--danger)]"
@@ -1340,7 +1396,7 @@ export function MainPopover({
                                 size={14}
                                 className="mt-0.5 shrink-0"
                               />
-                              <p className="m-0 min-w-0 flex-1 break-words font-mono text-[11.5px] leading-[1.5] select-text">
+                              <p className="m-0 min-w-0 flex-1 break-words text-[12px] leading-[1.55] select-text">
                                 {card.error}
                               </p>
                             </div>
@@ -1371,10 +1427,12 @@ export function MainPopover({
                               )}
                             </div>
                           </div>
-                        ) : !configured &&
-                          card.status === "idle" &&
-                          card.text.length === 0 ? (
-                          isSingleCard ? (
+                        </div>
+                      ) : !configured &&
+                        card.status === "idle" &&
+                        card.text.length === 0 ? (
+                        <div className={isSingleCard ? "flex flex-1 flex-col px-3.5 py-3" : "px-3.5 py-2.5"}>
+                          {isSingleCard ? (
                             <div className="flex flex-1 flex-col items-start justify-center py-2">
                               <div className="mb-2 flex h-7 w-7 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-well)] text-[var(--accent)]">
                                 <KeyIcon size={14} />
@@ -1413,42 +1471,44 @@ export function MainPopover({
                                 前往设置填写密钥
                               </button>
                             </div>
-                          )
-                        ) : card.status === "streaming" || card.text.length > 0 ? (
-                          <div className="select-text">
-                            <MarkdownText
-                              content={card.text}
-                              isStreaming={isCardStreaming}
-                            />
-                          </div>
-                        ) : isSingleCard ? (
-                          <div className="flex flex-1 flex-col items-start justify-center py-2 text-[12.5px] text-[var(--ink-secondary)]">
-                            <div className="space-y-1.5">
-                              <div className="flex items-center gap-2">
-                                <kbd className="rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)]">
-                                  {config.hotkey_translate.trim() || "未设置"}
-                                </kbd>
-                                <span>任意应用内划词即时翻译</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <kbd className="rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)]">
-                                  {config.hotkey_toggle.trim() || "未设置"}
-                                </kbd>
-                                <span>随时呼出或收起 Gloss 窗口</span>
-                              </div>
+                          )}
+                        </div>
+                      ) : hasResultContent ? (
+                        <ChannelResultBody
+                          channelId={channelId}
+                          content={card.text}
+                          isStreaming={isCardStreaming}
+                          isSingleCard={isSingleCard}
+                          isExpanded={isExpanded}
+                          maxHeightPx={MULTI_CHANNEL_CARD_MAX_HEIGHT_PX}
+                          onOverflowChange={handleCardOverflowChange}
+                        />
+                      ) : isSingleCard ? (
+                        <div className="flex flex-1 flex-col items-start justify-center px-3.5 py-3 text-[12.5px] text-[var(--ink-secondary)]">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-2">
+                              <kbd className="rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)]">
+                                {config.hotkey_translate.trim() || "未设置"}
+                              </kbd>
+                              <span>任意应用内划词即时翻译</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <kbd className="rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)]">
+                                {config.hotkey_toggle.trim() || "未设置"}
+                              </kbd>
+                              <span>随时呼出或收起 Gloss 窗口</span>
                             </div>
                           </div>
-                        ) : (
-                          <div className="flex items-center justify-between gap-2 py-0.5 text-[12px] text-[var(--ink-secondary)]">
-                            <span>
-                              {inTauri
-                                ? `按 Enter 或 ${config.hotkey_translate.trim() || "划词"} 即时对比译文`
-                                : "免密钥可用 · 桌面端自动实时返回译文"}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-[12px] text-[var(--ink-secondary)]">
+                          <span>
+                            {inTauri
+                              ? `按 Enter 或 ${config.hotkey_translate.trim() || "划词"} 即时对比译文`
+                              : "免密钥可用 · 桌面端自动实时返回译文"}
+                          </span>
+                        </div>
+                      ))}
                   </section>
                 );
               })}

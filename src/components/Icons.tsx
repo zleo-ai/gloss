@@ -306,3 +306,21 @@ export function PlugIcon({ size = 14, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function ExpandHeightIcon({ size = 13, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size)} {...props}>
+      <path d="m8 9 4-4 4 4" />
+      <path d="m8 15 4 4 4-4" />
+    </svg>
+  );
+}
+
+export function CompressHeightIcon({ size = 13, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size)} {...props}>
+      <path d="m8 5 4 4 4-4" />
+      <path d="m8 19 4-4 4 4" />
+    </svg>
+  );
+}

@@ -127,7 +127,7 @@ export function App() {
           </span>
         </div>
       ) : (
-        <div className="h-[520px] w-full max-w-[464px] p-[7px]">
+        <div className="h-[560px] w-full max-w-[464px] p-[7px]">
           <MainPopover
             config={config}
             initialView={previewInitialView}
