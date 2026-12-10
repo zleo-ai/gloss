@@ -1,5 +1,6 @@
 pub mod config;
 pub mod history;
+pub mod logger;
 pub mod providers;
 pub mod selection;
 
@@ -33,6 +34,7 @@ use crate::providers::{stream_translate, test_provider_connection, TranslateInpu
 const MAIN_WINDOW_LABEL: &str = "main";
 const TRIGGER_WINDOW_LABEL: &str = "trigger";
 const TRIGGER_AUTO_HIDE_MS: u64 = 3500;
+const TRIGGER_CLICK_DEDUP_MS: u64 = 350;
 const MAIN_DEFAULT_WIDTH: f64 = 464.0;
 const MAIN_DEFAULT_HEIGHT: f64 = 520.0;
 const TRIGGER_DEFAULT_SIZE: f64 = 40.0;
@@ -95,6 +97,8 @@ pub struct AppState {
     next_gen: AtomicU64,
     trigger_timer: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     trigger_gen: Arc<AtomicU64>,
+    trigger_visible: AtomicBool,
+    last_trigger_run_ms: AtomicU64,
     hotkeys: Mutex<RegisteredHotkeys>,
 }
 
@@ -117,7 +121,28 @@ impl AppState {
             next_gen: AtomicU64::new(0),
             trigger_timer: Mutex::new(None),
             trigger_gen: Arc::new(AtomicU64::new(0)),
+            trigger_visible: AtomicBool::new(false),
+            last_trigger_run_ms: AtomicU64::new(0),
             hotkeys: Mutex::new(RegisteredHotkeys::default()),
+        }
+    }
+}
+
+/// Atomically claims a trigger-translate execution slot if at least `window_ms`
+/// milliseconds have elapsed since the previous claimed execution.
+///
+/// Prevents double execution when both the native mouse hook (`LeftUp`) and the
+/// WebView DOM `onClick` handler fire for the same click on the floating trigger pill.
+pub fn try_claim_trigger_run(last_ms: &AtomicU64, now_ms: u64, window_ms: u64) -> bool {
+    let mut prev = last_ms.load(Ordering::SeqCst);
+    loop {
+        if prev != 0 && now_ms.saturating_sub(prev) < window_ms {
+            return false;
+        }
+        let next = now_ms.max(1);
+        match last_ms.compare_exchange_weak(prev, next, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(actual) => prev = actual,
         }
     }
 }
@@ -475,7 +500,7 @@ fn setup_macos_app_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-fn cancel_and_hide_trigger(app: &AppHandle) {
+fn pause_trigger_auto_hide(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.trigger_gen.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = state.trigger_timer.lock() {
@@ -484,6 +509,23 @@ fn cancel_and_hide_trigger(app: &AppHandle) {
             }
         }
     }
+}
+
+fn cancel_and_hide_trigger(app: &AppHandle, reason: &'static str, force_hide: bool) {
+    let was_visible = app
+        .try_state::<AppState>()
+        .map(|state| state.trigger_visible.swap(false, Ordering::SeqCst))
+        .unwrap_or(false);
+
+    if !was_visible && !force_hide {
+        return;
+    }
+
+    pause_trigger_auto_hide(app);
+    logger::log_info(
+        "trigger",
+        &format!("hide reason={reason} was_visible={was_visible}"),
+    );
     if let Some(trigger) = app.get_webview_window(TRIGGER_WINDOW_LABEL) {
         hide_trigger_win32_and_tauri(&trigger);
     }
@@ -493,6 +535,10 @@ fn show_trigger_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
     let Some(trigger) = app.get_webview_window(TRIGGER_WINDOW_LABEL) else {
         return;
     };
+
+    if let Some(state) = app.try_state::<AppState>() {
+        state.trigger_visible.store(true, Ordering::SeqCst);
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -512,6 +558,12 @@ fn show_trigger_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
             f64::from(py),
         )));
         show_trigger_no_activate(&trigger);
+        logger::log_info(
+            "trigger",
+            &format!(
+                "show cursor=({cursor_x},{cursor_y}) pos=({px},{py}) size=({width},{height})"
+            ),
+        );
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -533,6 +585,12 @@ fn show_trigger_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
         apply_trigger_no_activate(&trigger);
         let _ = trigger.set_position(Position::Physical(PhysicalPosition::new(px, py)));
         show_trigger_no_activate(&trigger);
+        logger::log_info(
+            "trigger",
+            &format!(
+                "show cursor=({cursor_x},{cursor_y}) pos=({px},{py}) size=({width},{height})"
+            ),
+        );
     }
 
     if let Some(state) = app.try_state::<AppState>() {
@@ -543,9 +601,7 @@ fn show_trigger_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
         let timer_handle = tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(TRIGGER_AUTO_HIDE_MS)).await;
             if gen_ref.load(Ordering::SeqCst) == gen_id {
-                if let Some(win) = app_clone.get_webview_window(TRIGGER_WINDOW_LABEL) {
-                    hide_trigger_win32_and_tauri(&win);
-                }
+                cancel_and_hide_trigger(&app_clone, "auto_hide_timeout", false);
             }
         });
 
@@ -637,8 +693,25 @@ fn open_settings_view(app: &AppHandle) {
     let _ = app.emit("gloss://open-settings", EmptyPayload {});
 }
 
-async fn run_selection_translate_flow(app: AppHandle) -> Result<(), String> {
-    cancel_and_hide_trigger(&app);
+async fn run_selection_translate_flow(app: AppHandle, source: &'static str) -> Result<(), String> {
+    if source != "hotkey" {
+        if let Some(state) = app.try_state::<AppState>() {
+            if !try_claim_trigger_run(
+                &state.last_trigger_run_ms,
+                now_epoch_ms(),
+                TRIGGER_CLICK_DEDUP_MS,
+            ) {
+                logger::log_info(
+                    "trigger",
+                    &format!("translate_dedup_skipped source={source}"),
+                );
+                return Ok(());
+            }
+        }
+    }
+
+    logger::log_info("trigger", &format!("translate_start source={source}"));
+    cancel_and_hide_trigger(&app, "trigger_clicked", true);
     let (cursor_x, cursor_y) = selection::get_cursor_pos();
 
     let captured = tauri::async_runtime::spawn_blocking(selection::capture_selected_text)
@@ -651,6 +724,14 @@ async fn run_selection_translate_flow(app: AppHandle) -> Result<(), String> {
         Some(t) if !t.trim().is_empty() => (t, true),
         _ => (String::new(), false),
     };
+
+    logger::log_info(
+        "trigger",
+        &format!(
+            "translate_emit source={source} cursor=({cursor_x},{cursor_y}) auto_translate={auto_translate} chars={}",
+            text.chars().count()
+        ),
+    );
 
     app.emit(
         "gloss://selection",
@@ -700,7 +781,9 @@ fn apply_global_shortcuts(
             if event.state() == ShortcutState::Pressed {
                 let handle = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = run_selection_translate_flow(handle).await;
+                    if let Err(err) = run_selection_translate_flow(handle, "hotkey").await {
+                        logger::log_info("trigger", &format!("hotkey_flow_error={err}"));
+                    }
                 });
             }
         }) {
@@ -836,7 +919,7 @@ fn save_config(
         .mouse_enabled
         .store(config.mouse_selection_enabled, Ordering::Relaxed);
     if !config.mouse_selection_enabled {
-        cancel_and_hide_trigger(&app);
+        cancel_and_hide_trigger(&app, "config_disabled", true);
     }
 
     if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -1026,7 +1109,7 @@ fn clear_history(state: State<'_, AppState>, keep_pinned: Option<bool>) -> Resul
 
 #[tauri::command]
 async fn trigger_selection_translate(app: AppHandle) -> Result<(), String> {
-    run_selection_translate_flow(app).await
+    run_selection_translate_flow(app, "webview_ipc").await
 }
 
 #[tauri::command]
@@ -1039,7 +1122,7 @@ fn hide_main_window(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn hide_trigger_window(app: AppHandle) -> Result<(), String> {
-    cancel_and_hide_trigger(&app);
+    cancel_and_hide_trigger(&app, "webview_ipc", true);
     Ok(())
 }
 
@@ -1092,6 +1175,17 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(state)
         .setup(move |app| {
+            logger::log_info(
+                "app",
+                &format!(
+                    "startup version={} pid={} mouse_enabled={} log_path={}",
+                    env!("CARGO_PKG_VERSION"),
+                    std::process::id(),
+                    initial_config.mouse_selection_enabled,
+                    logger::log_path().display()
+                ),
+            );
+
             #[cfg(target_os = "macos")]
             {
                 app.set_activation_policy(ActivationPolicy::Accessory);
@@ -1100,11 +1194,21 @@ pub fn run() {
 
             setup_system_tray(app)?;
 
+            #[allow(unused_mut)]
+            let mut main_native_handle: isize = 0;
+            #[allow(unused_mut)]
+            let mut trigger_native_handle: isize = 0;
+
             if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 let _ = main_win.set_always_on_top(initial_config.always_on_top);
+                #[cfg(windows)]
+                if let Ok(hwnd) = main_win.hwnd() {
+                    main_native_handle = hwnd.0 as isize;
+                }
                 #[cfg(target_os = "macos")]
                 if let Ok(ns_win) = main_win.ns_window() {
-                    selection::configure_main_window_macos(ns_win as isize);
+                    main_native_handle = ns_win as isize;
+                    selection::configure_main_window_macos(main_native_handle);
                 }
                 let main_for_close = main_win.clone();
                 main_win.on_window_event(move |event| {
@@ -1116,28 +1220,59 @@ pub fn run() {
             }
 
             if let Some(trigger_win) = app.get_webview_window(TRIGGER_WINDOW_LABEL) {
+                #[cfg(windows)]
+                if let Ok(hwnd) = trigger_win.hwnd() {
+                    trigger_native_handle = hwnd.0 as isize;
+                }
+                #[cfg(target_os = "macos")]
+                if let Ok(ns_win) = trigger_win.ns_window() {
+                    trigger_native_handle = ns_win as isize;
+                }
                 apply_trigger_no_activate(&trigger_win);
             }
+
+            selection::register_own_windows(main_native_handle, trigger_native_handle);
 
             if let Err(err) = apply_global_shortcuts(
                 app.handle(),
                 &initial_config.hotkey_translate,
                 &initial_config.hotkey_toggle,
             ) {
+                logger::log_info("hotkey", &format!("initial_registration_failed={err}"));
                 eprintln!("[gloss] warning: initial shortcut registration failed: {err}");
             }
 
             let mouse_enabled = Arc::clone(&app.state::<AppState>().mouse_enabled);
             let app_for_select = app.handle().clone();
+            let app_for_hold = app.handle().clone();
+            let app_for_click = app.handle().clone();
             let app_for_dismiss = app.handle().clone();
             selection::start_mouse_selection_watcher(
                 mouse_enabled,
-                Box::new(move |x, y| {
-                    show_trigger_near(&app_for_select, x, y);
-                }),
-                Box::new(move || {
-                    cancel_and_hide_trigger(&app_for_dismiss);
-                }),
+                selection::MouseWatcherCallbacks {
+                    on_select: Box::new(move |x, y| {
+                        show_trigger_near(&app_for_select, x, y);
+                    }),
+                    on_trigger_hold: Box::new(move || {
+                        pause_trigger_auto_hide(&app_for_hold);
+                    }),
+                    on_trigger_click: Box::new(move || {
+                        let handle = app_for_click.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(err) =
+                                run_selection_translate_flow(handle, "native_hook").await
+                            {
+                                logger::log_info(
+                                    "trigger",
+                                    &format!("native_hook_flow_error={err}"),
+                                );
+                            }
+                        });
+                    }),
+                    on_dismiss: Box::new(move |reason| {
+                        cancel_and_hide_trigger(&app_for_dismiss, reason, false);
+                    }),
+                },
             );
 
             Ok(())

@@ -28,8 +28,10 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - name: Run Rust unit & integration tests
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
+          cargo test --manifest-path src-tauri/Cargo.toml --test trigger_e2e
 
       - name: Check release standalone build
         run: cargo check --manifest-path src-tauri/Cargo.toml --release --features custom-protocol
@@ -56,8 +58,10 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - name: Run Rust unit & integration tests
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
+          cargo test --manifest-path src-tauri/Cargo.toml --test trigger_e2e
 
       - name: Check release standalone build
         run: cargo check --manifest-path src-tauri/Cargo.toml --release --features custom-protocol
