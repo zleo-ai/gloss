@@ -11,13 +11,16 @@ import {
 } from "./Icons";
 import { hideMainWindow, saveConfig, testConnection } from "../lib/tauri";
 import {
+  SELECTION_EXCLUSION_LANG_OPTIONS,
   formatErrorMessage,
   geminiSupportsThinkingOff,
   isProviderConfigured,
+  normalizeExcludedLanguages,
   type ApiProviderId,
   type AppConfig,
   type GeminiThinkingLevel,
   type ProviderId,
+  type SelectionExclusionLang,
   type ThemeMode,
 } from "../lib/types";
 
@@ -130,6 +133,12 @@ function configsEqual(a: AppConfig, b: AppConfig): boolean {
     a.hotkey_translate === b.hotkey_translate &&
     a.hotkey_toggle === b.hotkey_toggle &&
     a.mouse_selection_enabled === b.mouse_selection_enabled &&
+    [...normalizeExcludedLanguages(a.selection_excluded_languages)]
+      .sort()
+      .join("|") ===
+      [...normalizeExcludedLanguages(b.selection_excluded_languages)]
+        .sort()
+        .join("|") &&
     a.theme === b.theme &&
     a.always_on_top === b.always_on_top
   );
@@ -148,6 +157,9 @@ export function SettingsView({
   const [draft, setDraft] = useState<AppConfig>(() => ({
     ...config,
     enabled_channels: [...config.enabled_channels],
+    selection_excluded_languages: normalizeExcludedLanguages(
+      config.selection_excluded_languages
+    ),
   }));
   const [revealedKey, setRevealedKey] = useState<Record<ApiProviderId, boolean>>({
     anthropic: false,
@@ -243,6 +255,9 @@ export function SettingsView({
         openai_model: draft.openai_model.trim() || "gpt-4o-mini",
         hotkey_translate: draft.hotkey_translate.trim(),
         hotkey_toggle: draft.hotkey_toggle.trim(),
+        selection_excluded_languages: normalizeExcludedLanguages(
+          draft.selection_excluded_languages
+        ),
       };
       const saved = await saveConfig(normalized);
       setDraft(saved);
@@ -797,41 +812,97 @@ export function SettingsView({
               </div>
             </div>
 
-            {/* Mouse Selection Float Icon Toggle */}
-            <div className="flex items-start justify-between gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2">
-              <div className="space-y-0.5">
-                <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">
-                  划词悬浮触发图标
+            {/* Mouse Selection Float Icon Toggle + Per-Language Suppression */}
+            <div className="space-y-2.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">
+                    划词悬浮触发图标
+                  </div>
+                  <p className="m-0 text-[11.5px] leading-[1.45] text-[var(--ink-secondary)]">
+                    拖选或双击文字后，在光标旁轻量浮现触发按钮。
+                  </p>
                 </div>
-                <p className="m-0 text-[11.5px] leading-[1.45] text-[var(--ink-secondary)]">
-                  拖选或双击文字后，在光标旁轻量浮现触发按钮。
-                </p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={draft.mouse_selection_enabled}
+                  aria-label="划词悬浮触发图标"
+                  onClick={() =>
+                    updateDraft(
+                      "mouse_selection_enabled",
+                      !draft.mouse_selection_enabled
+                    )
+                  }
+                  className={`gloss-transition gloss-focus relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border ${
+                    draft.mouse_selection_enabled
+                      ? "border-transparent bg-[var(--accent)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-well)]"
+                  }`}
+                >
+                  <span
+                    className={`gloss-transition block h-3.5 w-3.5 rounded-full shadow-xs ${
+                      draft.mouse_selection_enabled
+                        ? "translate-x-[18px] bg-[var(--accent-ink)]"
+                        : "translate-x-[2px] bg-[var(--ink-secondary)]"
+                    }`}
+                  />
+                </button>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.mouse_selection_enabled}
-                aria-label="划词悬浮触发图标"
-                onClick={() =>
-                  updateDraft(
-                    "mouse_selection_enabled",
-                    !draft.mouse_selection_enabled
-                  )
-                }
-                className={`gloss-transition gloss-focus relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border ${
-                  draft.mouse_selection_enabled
-                    ? "border-transparent bg-[var(--accent)]"
-                    : "border-[var(--border-strong)] bg-[var(--bg-well)]"
+
+              <div
+                className={`space-y-1.5 border-t border-[var(--border-hairline)] pt-2 ${
+                  draft.mouse_selection_enabled ? "" : "opacity-55"
                 }`}
               >
-                <span
-                  className={`gloss-transition block h-3.5 w-3.5 rounded-full shadow-xs ${
-                    draft.mouse_selection_enabled
-                      ? "translate-x-[18px] bg-[var(--accent-ink)]"
-                      : "translate-x-[2px] bg-[var(--ink-secondary)]"
-                  }`}
-                />
-              </button>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-[var(--ink-primary)]">
+                    不弹出悬浮按钮的语言
+                  </span>
+                  <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">
+                    {normalizeExcludedLanguages(draft.selection_excluded_languages).length === 0
+                      ? "全部弹出"
+                      : `已跳过 ${normalizeExcludedLanguages(draft.selection_excluded_languages).length} 项`}
+                  </span>
+                </div>
+                <div
+                  role="group"
+                  aria-label="不弹出悬浮按钮的语言"
+                  className="grid grid-cols-4 gap-1.5"
+                >
+                  {SELECTION_EXCLUSION_LANG_OPTIONS.map((opt) => {
+                    const currentExcluded = normalizeExcludedLanguages(
+                      draft.selection_excluded_languages
+                    );
+                    const checked = currentExcluded.includes(opt.code);
+                    const toggleLang = (code: SelectionExclusionLang) => {
+                      const next = checked
+                        ? currentExcluded.filter((item) => item !== code)
+                        : [...currentExcluded, code];
+                      updateDraft("selection_excluded_languages", next);
+                    };
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        aria-pressed={checked}
+                        onClick={() => toggleLang(opt.code)}
+                        className={`gloss-transition gloss-focus flex h-7 cursor-pointer items-center justify-center gap-1 rounded-[6px] border px-1.5 text-[11.5px] font-medium ${
+                          checked
+                            ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : "border-[var(--border-hairline)] bg-[var(--bg-well)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {checked && <CheckIcon size={11} className="shrink-0" />}
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="m-0 text-[11px] leading-[1.45] text-[var(--ink-secondary)]">
+                  选中的语言在划词时不弹出悬浮翻译按钮，不影响快捷键与主窗口手动翻译。
+                </p>
+              </div>
             </div>
 
             {/* Translation Result Cache Toggle */}

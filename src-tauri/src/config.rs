@@ -63,6 +63,10 @@ fn default_enabled_channels() -> Vec<String> {
     ]
 }
 
+fn default_selection_excluded_languages() -> Vec<String> {
+    vec!["zh".to_string()]
+}
+
 fn default_true() -> bool {
     true
 }
@@ -107,6 +111,8 @@ pub struct AppConfig {
     pub hotkey_toggle: String,
     #[serde(default = "default_true")]
     pub mouse_selection_enabled: bool,
+    #[serde(default = "default_selection_excluded_languages")]
+    pub selection_excluded_languages: Vec<String>,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_true")]
@@ -121,13 +127,22 @@ pub struct AppConfig {
 
 impl fmt::Debug for AppConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mask = |k: &str| if k.trim().is_empty() { "" } else { "[REDACTED]" };
+        let mask = |k: &str| {
+            if k.trim().is_empty() {
+                ""
+            } else {
+                "[REDACTED]"
+            }
+        };
         f.debug_struct("AppConfig")
             .field("provider", &self.provider)
             .field("anthropic_api_key", &mask(&self.anthropic_api_key))
             .field("anthropic_base_url", &self.anthropic_base_url)
             .field("anthropic_model", &self.anthropic_model)
-            .field("anthropic_disable_thinking", &self.anthropic_disable_thinking)
+            .field(
+                "anthropic_disable_thinking",
+                &self.anthropic_disable_thinking,
+            )
             .field("gemini_api_key", &mask(&self.gemini_api_key))
             .field("gemini_base_url", &self.gemini_base_url)
             .field("gemini_model", &self.gemini_model)
@@ -140,6 +155,10 @@ impl fmt::Debug for AppConfig {
             .field("hotkey_translate", &self.hotkey_translate)
             .field("hotkey_toggle", &self.hotkey_toggle)
             .field("mouse_selection_enabled", &self.mouse_selection_enabled)
+            .field(
+                "selection_excluded_languages",
+                &self.selection_excluded_languages,
+            )
             .field("theme", &self.theme)
             .field("always_on_top", &self.always_on_top)
             .field("enabled_channels", &self.enabled_channels)
@@ -169,6 +188,7 @@ impl Default for AppConfig {
             hotkey_translate: default_hotkey_translate(),
             hotkey_toggle: default_hotkey_toggle(),
             mouse_selection_enabled: default_true(),
+            selection_excluded_languages: default_selection_excluded_languages(),
             theme: default_theme(),
             always_on_top: default_true(),
             enabled_channels: default_enabled_channels(),
@@ -204,12 +224,10 @@ pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
 fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("创建配置目录失败: {e}"))?;
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
         }
     }
-    let json = serde_json::to_string_pretty(cfg)
-        .map_err(|e| format!("序列化配置失败: {e}"))?;
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化配置失败: {e}"))?;
     std::fs::write(path, json).map_err(|e| format!("写入配置文件失败: {e}"))
 }
 
@@ -251,6 +269,126 @@ pub fn detect_target_lang(text: &str, configured: &str) -> &'static str {
     } else {
         "zh-CN"
     }
+}
+
+pub const SUPPORTED_SELECTION_EXCLUSION_LANGS: &[&str] = &["zh", "en", "ja", "ko"];
+
+fn is_japanese_kana(c: char) -> bool {
+    // Excludes U+30FB (`・`, katakana middle dot) because Chinese prose frequently uses `・` in
+    // transliterated names (e.g. `乔治・奥威尔`), while retaining prolonged sound mark U+30FC (`ー`).
+    matches!(
+        c as u32,
+        0x3041..=0x3096
+            | 0x309D..=0x309F
+            | 0x30A1..=0x30FA
+            | 0x30FC..=0x30FF
+            | 0x31F0..=0x31FF
+            | 0xFF66..=0xFF9F
+    )
+}
+
+fn is_korean_hangul(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xAC00..=0xD7AF
+            | 0x1100..=0x11FF
+            | 0x3130..=0x318F
+            | 0xA960..=0xA97F
+            | 0xD7B0..=0xD7FF
+    )
+}
+
+/// Normalizes a language tag (e.g. `"zh-CN"`, `"ZH"`, `"en-US"`, `"ja-JP"`, `"ko-KR"`)
+/// into Gloss's canonical short language code (`"zh"`, `"en"`, `"ja"`, `"ko"`).
+pub fn normalize_selection_lang_code(raw: &str) -> Option<String> {
+    let lc = raw.trim().to_ascii_lowercase();
+    if lc.is_empty() {
+        return None;
+    }
+    let canonical = match lc.as_str() {
+        "zh" | "zh-cn" | "zh-tw" | "zh-hk" | "zh-hans" | "zh-hant" => "zh",
+        "en" | "en-us" | "en-gb" => "en",
+        "ja" | "jp" | "ja-jp" => "ja",
+        "ko" | "kr" | "ko-kr" => "ko",
+        other => return Some(other.to_string()),
+    };
+    Some(canonical.to_string())
+}
+
+/// Normalizes and deduplicates an excluded-language list while preserving explicit empty `[]`.
+pub fn normalize_excluded_languages(list: &[String]) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for raw in list {
+        if let Some(code) = normalize_selection_lang_code(raw) {
+            if !normalized.contains(&code) {
+                normalized.push(code);
+            }
+        }
+    }
+    normalized
+}
+
+/// Deterministically detects the primary language (`"zh"`, `"en"`, `"ja"`, `"ko"`, or `"other"`)
+/// of selected source text, returning `None` when the text contains no alphabetic or CJK characters.
+pub fn detect_source_lang(text: &str) -> Option<&'static str> {
+    let mut han: usize = 0;
+    let mut kana: usize = 0;
+    let mut hangul: usize = 0;
+    let mut latin: usize = 0;
+    let mut other_alpha: usize = 0;
+
+    for ch in text.chars() {
+        if is_japanese_kana(ch) {
+            kana += 1;
+        } else if is_korean_hangul(ch) {
+            hangul += 1;
+        } else if is_cjk_ideograph(ch) {
+            han += 1;
+        } else if ch.is_ascii_alphabetic() {
+            latin += 1;
+        } else if ch.is_alphabetic() {
+            other_alpha += 1;
+        }
+    }
+
+    // East Asian characters carry roughly 3x the lexical density of single ASCII Latin letters
+    // (consistent with `detect_target_lang`'s `"abc中"` -> zh vs `"abcd中"` -> en boundary), while
+    // neutral digits, punctuation, and whitespace do not skew the ratio.
+    let (ea_lang, ea_weight) = if hangul > 0 && hangul >= kana && hangul * 2 >= han {
+        ("ko", (hangul + han) * 3)
+    } else if kana > 0 && (han == 0 || kana * 12 >= han) {
+        ("ja", (kana + han) * 3)
+    } else if han > 0 {
+        ("zh", han * 3)
+    } else {
+        ("", 0)
+    };
+
+    if ea_weight == 0 && latin == 0 && other_alpha == 0 {
+        return None;
+    }
+
+    if ea_weight > 0 && ea_weight >= latin && ea_weight >= other_alpha {
+        Some(ea_lang)
+    } else if latin > 0 && latin >= other_alpha {
+        Some("en")
+    } else {
+        Some("other")
+    }
+}
+
+/// Returns `true` when the primary language of `text` matches any language in `excluded_languages`.
+pub fn is_selection_language_excluded(text: &str, excluded_languages: &[String]) -> bool {
+    if excluded_languages.is_empty() {
+        return false;
+    }
+    let Some(detected) = detect_source_lang(text) else {
+        return false;
+    };
+    excluded_languages
+        .iter()
+        .filter_map(|raw| normalize_selection_lang_code(raw))
+        .any(|code| code == detected)
 }
 
 fn is_local_openai_base_url(base_url: &str) -> bool {
@@ -356,6 +494,7 @@ pub fn parse_channel_spec(spec: &str, cfg: &AppConfig) -> (String, String, Strin
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
 
@@ -368,7 +507,10 @@ mod tests {
         assert_eq!(cfg.anthropic_model, "claude-haiku-5-5");
         assert!(cfg.anthropic_disable_thinking);
         assert_eq!(cfg.gemini_api_key, "");
-        assert_eq!(cfg.gemini_base_url, "https://generativelanguage.googleapis.com");
+        assert_eq!(
+            cfg.gemini_base_url,
+            "https://generativelanguage.googleapis.com"
+        );
         assert_eq!(cfg.gemini_model, "gemini-4-hydrogen");
         assert_eq!(cfg.gemini_thinking_level, "low");
         assert_eq!(cfg.openai_api_key, "");
@@ -576,5 +718,131 @@ mod tests {
         assert_eq!(loaded, cfg);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selection_excluded_languages_defaults_to_zh_and_preserves_explicit_empty() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.selection_excluded_languages, vec!["zh".to_string()]);
+
+        // Legacy config without `selection_excluded_languages` upgrades smoothly to `["zh"]`.
+        let legacy: AppConfig =
+            serde_json::from_str(r#"{"provider":"anthropic"}"#).expect("legacy JSON should parse");
+        assert_eq!(legacy.selection_excluded_languages, vec!["zh".to_string()]);
+
+        // Explicit empty array `[]` must be preserved so user can allow all languages.
+        let allow_all: AppConfig = serde_json::from_str(r#"{"selection_excluded_languages":[]}"#)
+            .expect("explicit empty list should parse");
+        assert!(allow_all.selection_excluded_languages.is_empty());
+    }
+
+    #[test]
+    fn detect_source_lang_distinguishes_zh_en_ja_ko_and_mixed_boundaries() {
+        // Pure Chinese (including CJK punctuation, digits, and middle dot U+30FB)
+        assert_eq!(detect_source_lang("你好世界"), Some("zh"));
+        assert_eq!(detect_source_lang("你好，2026-12-16 14:30！"), Some("zh"));
+        assert_eq!(detect_source_lang("乔治・奥威尔《一九八四》"), Some("zh"));
+
+        // Pure English (words, sentences, code snippets with operators & numbers)
+        assert_eq!(detect_source_lang("ephemeral"), Some("en"));
+        assert_eq!(
+            detect_source_lang("Serendipity is finding something valuable."),
+            Some("en")
+        );
+        assert_eq!(
+            detect_source_lang("fn capture_selected_text() -> Option<String> { None }"),
+            Some("en")
+        );
+        assert_eq!(detect_source_lang("HTTP 404: Page Not Found"), Some("en"));
+
+        // Japanese (hiragana/katakana, including kanji-heavy Japanese phrases)
+        assert_eq!(detect_source_lang("日本語のテスト"), Some("ja"));
+        assert_eq!(detect_source_lang("東京タワー"), Some("ja"));
+        assert_eq!(detect_source_lang("東京都議会議員選挙の結果"), Some("ja"));
+        assert_eq!(detect_source_lang("AIモデルの選択"), Some("ja"));
+
+        // Korean (Hangul and mixed Hangul + Hanja)
+        assert_eq!(detect_source_lang("한국어 번역 테스트"), Some("ko"));
+        assert_eq!(detect_source_lang("대한민국(大韓民國)"), Some("ko"));
+
+        // Mixed Chinese + English boundaries (deterministic 3:1 Han-to-Latin weight)
+        assert_eq!(detect_source_lang("在资源管理器打开 Gloss"), Some("zh"));
+        assert_eq!(
+            detect_source_lang("使用 Windows UI Automation 获取选中文本"),
+            Some("zh")
+        );
+        assert_eq!(detect_source_lang("默认走 ChatGPT Pro 订阅"), Some("zh"));
+        assert_eq!(detect_source_lang("abc中"), Some("zh"));
+        assert_eq!(detect_source_lang("abcd中"), Some("en"));
+        assert_eq!(
+            detect_source_lang("Minimalist Windows AI translator (极简划词翻译)"),
+            Some("en")
+        );
+        assert_eq!(
+            detect_source_lang(
+                "This PR fixes double-click misfires in Windows Explorer (资源管理器) when opening folders."
+            ),
+            Some("en")
+        );
+
+        // Non-language / symbol-only inputs
+        assert_eq!(detect_source_lang(""), None);
+        assert_eq!(detect_source_lang("   \n\t "), None);
+        assert_eq!(detect_source_lang("2026-12-16 100%"), None);
+    }
+
+    #[test]
+    fn selection_language_exclusion_handles_default_zh_empty_and_custom_rules() {
+        let default_excluded = vec!["zh".to_string()];
+        assert!(is_selection_language_excluded(
+            "在资源管理器打开 Gloss",
+            &default_excluded
+        ));
+        assert!(!is_selection_language_excluded(
+            "Rust ownership model",
+            &default_excluded
+        ));
+        assert!(!is_selection_language_excluded(
+            "日本語のテスト",
+            &default_excluded
+        ));
+        assert!(!is_selection_language_excluded(
+            "한국어 번역 테스트",
+            &default_excluded
+        ));
+
+        // Empty list `[]`: all languages are allowed to show floating button
+        let allow_all: Vec<String> = Vec::new();
+        assert!(!is_selection_language_excluded("你好世界", &allow_all));
+        assert!(!is_selection_language_excluded("Hello world", &allow_all));
+
+        // Custom exclusion `["en"]` (and case/locale normalization like `"EN-US"`, `"zh-CN"`, `"ja-JP"`)
+        let exclude_en = vec!["EN-US".to_string()];
+        assert!(is_selection_language_excluded(
+            "Rust ownership model",
+            &exclude_en
+        ));
+        assert!(!is_selection_language_excluded(
+            "在资源管理器打开 Gloss",
+            &exclude_en
+        ));
+
+        let normalized = normalize_excluded_languages(&[
+            " zh-CN ".to_string(),
+            "ZH".to_string(),
+            "en-US".to_string(),
+            "ja-JP".to_string(),
+            "ko-KR".to_string(),
+            "   ".to_string(),
+        ]);
+        assert_eq!(
+            normalized,
+            vec![
+                "zh".to_string(),
+                "en".to_string(),
+                "ja".to_string(),
+                "ko".to_string()
+            ]
+        );
     }
 }
