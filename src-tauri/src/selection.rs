@@ -180,6 +180,23 @@ pub struct ReadOnlySelectionProbe {
     pub is_canvas_clipboard_proxy: bool,
 }
 
+/// Zero-side-effect outcome of evaluating a passive mouse selection gesture (`Drag` / `DoubleClick`).
+///
+/// Passive mouse gestures never send synthetic `Ctrl+C` or touch the system clipboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PassiveSelectionOutcome {
+    /// Blocked surface, non-text control, authoritative empty UIA/Edit selection,
+    /// or non-UIA terminal / remote-desktop / VM window: do not show floating trigger.
+    Suppress,
+    /// Read-only Win32 Edit or UIA TextPattern probe verified non-empty selected text:
+    /// apply language exclusion gate and pre-cache text for 0ms click-to-translate.
+    VerifiedText(String),
+    /// Standard non-UIA client surface where read-only selection cannot be inspected
+    /// (e.g. SumatraPDF or custom DirectUI canvas): show floating trigger without passive
+    /// `Ctrl+C`; clipboard capture runs only if the user explicitly clicks the trigger.
+    UnverifiedAllowTrigger,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardFormatItem {
     pub format: u32,
@@ -303,15 +320,40 @@ pub fn classify_window_surface(surface: &WindowSurfaceInfo) -> SurfacePolicy {
         return SurfacePolicy::RequireVerifiedTextSelection;
     }
 
-    // Native console & terminal hosts expose UIA TextPattern directly and must never receive
-    // synthetic passive `Ctrl+C` (which sends SIGINT to running processes when nothing is selected).
-    const TERMINAL_CLASSES: &[&str] = &[
+    // Native/GPU consoles, third-party terminals, and remote-desktop / VM / streaming clients
+    // must never receive synthetic `Ctrl+C` (which sends `SIGINT` to foreground terminal jobs
+    // or injects keystrokes into remote sessions). When they expose UIA TextPattern (e.g.
+    // Windows Terminal or ConHost), verified non-empty text selections still work seamlessly.
+    if is_terminal_or_remote_surface(surface) {
+        return SurfacePolicy::RequireVerifiedTextSelection;
+    }
+
+    SurfacePolicy::StandardClient
+}
+
+fn is_terminal_or_remote_surface(surface: &WindowSurfaceInfo) -> bool {
+    const TERMINAL_OR_REMOTE_CLASSES: &[&str] = &[
         "CASCADIA_HOSTING_WINDOW_CLASS",
         "ConsoleWindowClass",
         "VirtualConsoleClass",
         "mintty",
+        "org.wezfurlong.wezterm",
+        "TscShellContainerClass",
+        "IHWindowClass",
+        "RAIL_WINDOW",
     ];
-    const TERMINAL_PROCESSES: &[&str] = &[
+    if eq_any_ignore_ascii_case(&surface.root_class, TERMINAL_OR_REMOTE_CLASSES)
+        || eq_any_ignore_ascii_case(&surface.target_class, TERMINAL_OR_REMOTE_CLASSES)
+    {
+        return true;
+    }
+
+    let proc_lc = surface.process_name.trim().to_ascii_lowercase();
+    if proc_lc.is_empty() {
+        return false;
+    }
+
+    const EXACT_PROCESSES: &[&str] = &[
         "windowsterminal.exe",
         "conhost.exe",
         "openconsole.exe",
@@ -319,15 +361,40 @@ pub fn classify_window_surface(surface: &WindowSurfaceInfo) -> SurfacePolicy {
         "powershell.exe",
         "pwsh.exe",
         "mintty.exe",
+        "alacritty.exe",
+        "wezterm-gui.exe",
+        "wezterm.exe",
+        "kitty.exe",
+        "kitty_portable.exe",
+        "tabby.exe",
+        "hyper.exe",
+        "rio.exe",
+        "warp.exe",
+        "putty.exe",
+        "conemu.exe",
+        "conemu64.exe",
+        "cmder.exe",
+        "mstsc.exe",
+        "msrdc.exe",
+        "vmconnect.exe",
     ];
-    if eq_any_ignore_ascii_case(&surface.root_class, TERMINAL_CLASSES)
-        || eq_any_ignore_ascii_case(&surface.target_class, TERMINAL_CLASSES)
-        || eq_any_ignore_ascii_case(&surface.process_name, TERMINAL_PROCESSES)
-    {
-        return SurfacePolicy::RequireVerifiedTextSelection;
+    if EXACT_PROCESSES.contains(&proc_lc.as_str()) {
+        return true;
     }
 
-    SurfacePolicy::StandardClient
+    const PREFIX_FAMILIES: &[&str] = &[
+        "vmware",
+        "virtualbox",
+        "parsec",
+        "sunshine",
+        "moonlight",
+        "anydesk",
+        "teamviewer",
+        "rustdesk",
+    ];
+    PREFIX_FAMILIES
+        .iter()
+        .any(|prefix| proc_lc.starts_with(prefix))
 }
 
 /// Slices a UTF-16 buffer by `[sel_start, sel_end)` character indices reported by `EM_GETSEL`.
@@ -357,30 +424,27 @@ pub fn slice_utf16_selection(
     }
 }
 
-/// Evaluates whether a completed passive mouse gesture (`Drag` or `DoubleClick`) produced a real
-/// text selection, returning the selected text without side effects and invoking `clipboard_fallback`
-/// only on standard non-UIA client surfaces where `TextPattern` is completely unsupported.
-pub fn resolve_passive_selection_with<F>(
+/// Evaluates a completed passive mouse gesture (`Drag` or `DoubleClick`) using strictly
+/// read-only, zero-side-effect signals (`Win32 Edit` and `UIA TextPattern`).
+///
+/// Never sends synthetic `Ctrl+C` or touches the system clipboard.
+pub fn resolve_passive_selection(
     gesture: SelectionGesture,
     surface: &WindowSurfaceInfo,
     probe: &ReadOnlySelectionProbe,
-    clipboard_fallback: F,
-) -> Option<String>
-where
-    F: FnOnce() -> Option<String>,
-{
+) -> PassiveSelectionOutcome {
     let policy = classify_window_surface(surface);
     if policy == SurfacePolicy::Blocked {
-        return None;
+        return PassiveSelectionOutcome::Suppress;
     }
 
     if probe.point_control_role == UiaControlRole::NonTextChrome {
-        return None;
+        return PassiveSelectionOutcome::Suppress;
     }
     if matches!(gesture, SelectionGesture::DoubleClick { .. })
         && probe.point_control_role == UiaControlRole::ActivationItem
     {
-        return None;
+        return PassiveSelectionOutcome::Suppress;
     }
 
     if let Some(text) = probe
@@ -389,29 +453,48 @@ where
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return Some(text.to_string());
+        return PassiveSelectionOutcome::VerifiedText(text.to_string());
     }
 
     if policy == SurfacePolicy::RequireVerifiedTextSelection {
-        return None;
+        return PassiveSelectionOutcome::Suppress;
     }
     if probe.is_terminal_input_proxy {
-        return None;
+        return PassiveSelectionOutcome::Suppress;
     }
     if probe.supports_text_selection_pattern && !probe.is_canvas_clipboard_proxy {
-        return None;
+        return PassiveSelectionOutcome::Suppress;
     }
 
-    clipboard_fallback()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    PassiveSelectionOutcome::UnverifiedAllowTrigger
 }
 
-/// Performs lossless `Ctrl+C` clipboard selection capture while rejecting `CF_HDROP` / shell
-/// file drops and restoring the full prior clipboard snapshot (including images, files, or empty state).
+/// Compatibility wrapper returning only verified read-only selection text on the passive path;
+/// `_clipboard_fallback` is intentionally never invoked so passive gestures remain 100% side-effect-free.
+pub fn resolve_passive_selection_with<F>(
+    gesture: SelectionGesture,
+    surface: &WindowSurfaceInfo,
+    probe: &ReadOnlySelectionProbe,
+    _clipboard_fallback: F,
+) -> Option<String>
+where
+    F: FnOnce() -> Option<String>,
+{
+    match resolve_passive_selection(gesture, surface, probe) {
+        PassiveSelectionOutcome::VerifiedText(text) => Some(text),
+        PassiveSelectionOutcome::Suppress | PassiveSelectionOutcome::UnverifiedAllowTrigger => None,
+    }
+}
+
+/// Performs lossless `Ctrl+C` clipboard selection capture (only on explicit user translation
+/// actions) while aborting if the prior clipboard snapshot is incomplete/oversized, rejecting
+/// `CF_HDROP` / shell file drops, and restoring the full prior clipboard snapshot.
 pub fn capture_via_clipboard_with<B: ClipboardBackend>(backend: &mut B) -> Option<String> {
     let seq_before = backend.sequence_number();
     let snapshot = backend.snapshot();
+    if !snapshot.complete {
+        return None;
+    }
 
     backend.trigger_copy();
 
@@ -538,15 +621,16 @@ mod win_impl {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
-        IUIAutomationTreeWalker, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-        UIA_DataItemControlTypeId, UIA_HeaderControlTypeId, UIA_HeaderItemControlTypeId,
-        UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
-        UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId,
-        UIA_SeparatorControlTypeId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
-        UIA_StatusBarControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId,
-        UIA_ThumbControlTypeId, UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId,
-        UIA_TreeControlTypeId, UIA_TreeItemControlTypeId, UIA_CONTROLTYPE_ID,
+        CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement,
+        IUIAutomationTextPattern, IUIAutomationTreeWalker, UIA_ButtonControlTypeId,
+        UIA_CheckBoxControlTypeId, UIA_DataItemControlTypeId, UIA_HeaderControlTypeId,
+        UIA_HeaderItemControlTypeId, UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId,
+        UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
+        UIA_ScrollBarControlTypeId, UIA_SeparatorControlTypeId, UIA_SliderControlTypeId,
+        UIA_SplitButtonControlTypeId, UIA_StatusBarControlTypeId, UIA_TabItemControlTypeId,
+        UIA_TextPatternId, UIA_ThumbControlTypeId, UIA_TitleBarControlTypeId,
+        UIA_ToolBarControlTypeId, UIA_TreeControlTypeId, UIA_TreeItemControlTypeId,
+        UIA_CONTROLTYPE_ID,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
@@ -1092,10 +1176,22 @@ mod win_impl {
             return probe;
         };
         let Ok(automation) = (unsafe {
-            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+                .or_else(|_| {
+                    CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                })
         }) else {
             return probe;
         };
+
+        // Bound cross-process UIA calls so an unresponsive target window cannot stall the consumer
+        // thread for Windows' 20s default transaction timeout.
+        if let Ok(uia2) = automation.cast::<IUIAutomation2>() {
+            unsafe {
+                let _ = uia2.SetConnectionTimeout(150);
+                let _ = uia2.SetTransactionTimeout(250);
+            }
+        }
 
         run_uia_pass(&automation, point, &mut probe);
 
@@ -1153,19 +1249,23 @@ mod win_impl {
         capture_via_clipboard_lossless()
     }
 
-    fn capture_passive_selection_at(gesture: SelectionGesture, x: i32, y: i32) -> Option<String> {
+    fn capture_passive_selection_at(
+        gesture: SelectionGesture,
+        x: i32,
+        y: i32,
+    ) -> PassiveSelectionOutcome {
         let (target_hwnd, _) = window_and_root_at_point(x, y);
         if target_hwnd.0.is_null() || is_hwnd_in_own_process(target_hwnd) {
-            return None;
+            return PassiveSelectionOutcome::Suppress;
         }
         let nc_hit = is_non_client_window_hit(target_hwnd, x, y);
         let surface = collect_surface_for_hwnd(target_hwnd, nc_hit);
         if classify_window_surface(&surface) == SurfacePolicy::Blocked {
-            return None;
+            return PassiveSelectionOutcome::Suppress;
         }
 
         let probe = probe_readonly_selection(Some((x, y)), target_hwnd, &surface.target_class);
-        resolve_passive_selection_with(gesture, &surface, &probe, capture_via_clipboard_lossless)
+        resolve_passive_selection(gesture, &surface, &probe)
     }
 
     fn is_vk_down(vk: VIRTUAL_KEY) -> bool {
@@ -1301,16 +1401,27 @@ mod win_impl {
     struct Win32ClipboardBackend {
         shell_idlist_fmt: u32,
         filename_w_fmt: u32,
+        data_object_fmt: u32,
+        ole_private_fmt: u32,
     }
 
     impl Win32ClipboardBackend {
         fn new() -> Self {
             let shell_idlist_fmt = unsafe { RegisterClipboardFormatW(w!("Shell IDList Array")) };
             let filename_w_fmt = unsafe { RegisterClipboardFormatW(w!("FileNameW")) };
+            let data_object_fmt = unsafe { RegisterClipboardFormatW(w!("DataObject")) };
+            let ole_private_fmt = unsafe { RegisterClipboardFormatW(w!("Ole Private Data")) };
             Self {
                 shell_idlist_fmt,
                 filename_w_fmt,
+                data_object_fmt,
+                ole_private_fmt,
             }
+        }
+
+        fn is_ole_transient_format(&self, fmt: u32) -> bool {
+            (self.data_object_fmt != 0 && fmt == self.data_object_fmt)
+                || (self.ole_private_fmt != 0 && fmt == self.ole_private_fmt)
         }
     }
 
@@ -1331,7 +1442,8 @@ mod win_impl {
 
             let mut fmt = unsafe { EnumClipboardFormats(0) };
             while fmt != 0 {
-                if is_hglobal_snapshot_safe_format(fmt) {
+                // Skip GDI/handle-only formats and transient cross-process OLE pointer formats.
+                if is_hglobal_snapshot_safe_format(fmt) && !self.is_ole_transient_format(fmt) {
                     if let Ok(handle) = unsafe { GetClipboardData(fmt) } {
                         let hglobal = HGLOBAL(handle.0);
                         let size = unsafe { GlobalSize(hglobal) };
@@ -1341,15 +1453,17 @@ mod win_impl {
                                 break;
                             }
                             let ptr = unsafe { GlobalLock(hglobal) } as *const u8;
-                            if !ptr.is_null() {
-                                let _lock = GlobalLockGuard(hglobal);
-                                let slice = unsafe { std::slice::from_raw_parts(ptr, size) };
-                                items.push(ClipboardFormatItem {
-                                    format: fmt,
-                                    data: slice.to_vec(),
-                                });
-                                total_bytes += size;
+                            if ptr.is_null() {
+                                complete = false;
+                                break;
                             }
+                            let _lock = GlobalLockGuard(hglobal);
+                            let slice = unsafe { std::slice::from_raw_parts(ptr, size) };
+                            items.push(ClipboardFormatItem {
+                                format: fmt,
+                                data: slice.to_vec(),
+                            });
+                            total_bytes += size;
                         }
                     }
                 }
@@ -1521,7 +1635,7 @@ mod win_impl {
 
     pub fn start_mouse_selection_watcher(
         enabled: Arc<AtomicBool>,
-        on_select: Box<dyn Fn(i32, i32, String) + Send + Sync>,
+        on_select: Box<dyn Fn(i32, i32, PassiveSelectionOutcome) + Send + Sync>,
         on_dismiss: Box<dyn Fn() + Send + Sync>,
     ) {
         let (tx, rx) = sync_channel::<RawMouseEvent>(256);
@@ -1621,12 +1735,13 @@ mod win_impl {
                             Err(RecvTimeoutError::Disconnected) => break,
                         }
 
-                        if let Some(selected_text) = capture_passive_selection_at(gesture, gx, gy) {
+                        let outcome = capture_passive_selection_at(gesture, gx, gy);
+                        if outcome != PassiveSelectionOutcome::Suppress {
                             if let Ok(next_ev) = rx.try_recv() {
                                 pending_raw = Some(next_ev);
                                 continue;
                             }
-                            on_select(gx, gy, selected_text);
+                            on_select(gx, gy, outcome);
                         }
                     }
                 }
@@ -1678,7 +1793,7 @@ mod win_impl {
 
     pub fn start_mouse_selection_watcher(
         _enabled: Arc<AtomicBool>,
-        _on_select: Box<dyn Fn(i32, i32, String) + Send + Sync>,
+        _on_select: Box<dyn Fn(i32, i32, PassiveSelectionOutcome) + Send + Sync>,
         _on_dismiss: Box<dyn Fn() + Send + Sync>,
     ) {
     }
@@ -2429,8 +2544,9 @@ mod tests {
             None
         );
 
-        // 5. Non-UIA app (e.g. SumatraPDF / custom DirectUI chat without TextPattern) still
-        //    cleanly falls back to lossless clipboard capture on drag & double-click.
+        // 5. Non-UIA app (e.g. SumatraPDF / custom DirectUI canvas without TextPattern) allows
+        //    showing the floating trigger WITHOUT passive Ctrl+C, deferring clipboard capture
+        //    until the user explicitly clicks the floating trigger.
         let pdf_viewer = WindowSurfaceInfo {
             process_name: "SumatraPDF.exe".to_string(),
             target_class: "SUMATRA_PDF_CANVAS".to_string(),
@@ -2439,7 +2555,7 @@ mod tests {
             non_client_hit: false,
         };
         assert_eq!(
-            resolve_passive_selection_with(
+            resolve_passive_selection(
                 SelectionGesture::Drag { x: 500, y: 400 },
                 &pdf_viewer,
                 &ReadOnlySelectionProbe {
@@ -2448,10 +2564,8 @@ mod tests {
                     point_control_role: UiaControlRole::TextOrContent,
                     ..Default::default()
                 },
-                || Some("Zero-cost abstractions in Rust".to_string()),
-            )
-            .as_deref(),
-            Some("Zero-cost abstractions in Rust")
+            ),
+            PassiveSelectionOutcome::UnverifiedAllowTrigger
         );
     }
 
@@ -2461,6 +2575,8 @@ mod tests {
     struct FakeClipboard {
         seq: u32,
         formats: Vec<ClipboardFormatItem>,
+        snapshot_complete: bool,
+        copy_calls: usize,
         file_drop: bool,
         unicode_text: Option<String>,
         on_copy: Option<FakeCopyHandler>,
@@ -2473,13 +2589,18 @@ mod tests {
 
         fn snapshot(&mut self) -> ClipboardSnapshot {
             ClipboardSnapshot {
-                items: self.formats.clone(),
-                complete: true,
+                items: if self.snapshot_complete {
+                    self.formats.clone()
+                } else {
+                    Vec::new()
+                },
+                complete: self.snapshot_complete,
                 fallback_unicode_text: self.unicode_text.clone(),
             }
         }
 
         fn trigger_copy(&mut self) {
+            self.copy_calls += 1;
             if let Some(mut cb) = self.on_copy.take() {
                 cb(
                     &mut self.seq,
@@ -2529,6 +2650,8 @@ mod tests {
                 format: 8,
                 data: original_dib.clone(),
             }],
+            snapshot_complete: true,
+            copy_calls: 0,
             file_drop: false,
             unicode_text: None,
             on_copy: Some(Box::new(|seq, formats, file_drop, unicode_text| {
@@ -2568,6 +2691,8 @@ mod tests {
         let mut empty_cb = FakeClipboard {
             seq: 20,
             formats: Vec::new(),
+            snapshot_complete: true,
+            copy_calls: 0,
             file_drop: false,
             unicode_text: None,
             on_copy: Some(Box::new(|seq, formats, file_drop, unicode_text| {
@@ -2586,6 +2711,173 @@ mod tests {
         assert!(
             empty_cb.formats.is_empty() && empty_cb.unicode_text.is_none(),
             "originally empty clipboard must be restored to empty after lossless capture"
+        );
+    }
+
+    #[test]
+    fn passive_mouse_path_never_sends_ctrl_c_and_protects_terminals_rdp_and_vms() {
+        for proc_name in [
+            "alacritty.exe",
+            "wezterm-gui.exe",
+            "kitty.exe",
+            "tabby.exe",
+            "hyper.exe",
+            "mstsc.exe",
+            "vmware.exe",
+            "VirtualBoxVM.exe",
+            "parsecd.exe",
+            "sunshine.exe",
+            "moonlight.exe",
+        ] {
+            let surface = WindowSurfaceInfo {
+                process_name: proc_name.to_string(),
+                target_class: "ClientWnd".to_string(),
+                root_class: "HostFrame".to_string(),
+                ancestor_classes: vec!["HostFrame".to_string()],
+                non_client_hit: false,
+            };
+            assert_eq!(
+                classify_window_surface(&surface),
+                SurfacePolicy::RequireVerifiedTextSelection,
+                "{proc_name} must require verified read-only selection and never receive synthetic Ctrl+C"
+            );
+
+            let mut clipboard_calls = 0usize;
+            let res = resolve_passive_selection_with(
+                SelectionGesture::DoubleClick { x: 300, y: 200 },
+                &surface,
+                &ReadOnlySelectionProbe {
+                    selected_text: None,
+                    supports_text_selection_pattern: false,
+                    point_control_role: UiaControlRole::TextOrContent,
+                    ..Default::default()
+                },
+                || {
+                    clipboard_calls += 1;
+                    Some("injected".to_string())
+                },
+            );
+            assert_eq!(res, None);
+            assert_eq!(
+                clipboard_calls, 0,
+                "passive gesture in {proc_name} must make 0 clipboard/Ctrl+C calls"
+            );
+            assert_eq!(
+                resolve_passive_selection(
+                    SelectionGesture::DoubleClick { x: 300, y: 200 },
+                    &surface,
+                    &ReadOnlySelectionProbe {
+                        selected_text: None,
+                        supports_text_selection_pattern: false,
+                        point_control_role: UiaControlRole::TextOrContent,
+                        ..Default::default()
+                    },
+                ),
+                PassiveSelectionOutcome::Suppress,
+                "{proc_name} without UIA TextPattern must suppress blind trigger"
+            );
+            assert_eq!(
+                resolve_passive_selection(
+                    SelectionGesture::Drag { x: 300, y: 200 },
+                    &surface,
+                    &ReadOnlySelectionProbe {
+                        selected_text: Some("ping 127.0.0.1".to_string()),
+                        supports_text_selection_pattern: true,
+                        point_control_role: UiaControlRole::TextOrContent,
+                        ..Default::default()
+                    },
+                ),
+                PassiveSelectionOutcome::VerifiedText("ping 127.0.0.1".to_string()),
+                "{proc_name} with verified UIA TextPattern selection still works seamlessly"
+            );
+        }
+
+        // Even on a normal non-UIA app (e.g. SumatraPDF), passive mouse gestures must make
+        // 0 synthetic Ctrl+C calls (clipboard capture is deferred until user clicks the pill).
+        let pdf_viewer = WindowSurfaceInfo {
+            process_name: "SumatraPDF.exe".to_string(),
+            target_class: "SUMATRA_PDF_CANVAS".to_string(),
+            root_class: "SUMATRA_PDF_FRAME".to_string(),
+            ancestor_classes: vec!["SUMATRA_PDF_FRAME".to_string()],
+            non_client_hit: false,
+        };
+        let mut passive_clipboard_calls = 0usize;
+        let _ = resolve_passive_selection_with(
+            SelectionGesture::Drag { x: 500, y: 400 },
+            &pdf_viewer,
+            &ReadOnlySelectionProbe {
+                selected_text: None,
+                supports_text_selection_pattern: false,
+                point_control_role: UiaControlRole::TextOrContent,
+                ..Default::default()
+            },
+            || {
+                passive_clipboard_calls += 1;
+                Some("Zero-cost abstractions".to_string())
+            },
+        );
+        assert_eq!(
+            passive_clipboard_calls, 0,
+            "passive mouse gesture on non-UIA surface must never send synthetic Ctrl+C"
+        );
+        assert_eq!(
+            resolve_passive_selection(
+                SelectionGesture::Drag { x: 500, y: 400 },
+                &pdf_viewer,
+                &ReadOnlySelectionProbe {
+                    selected_text: None,
+                    supports_text_selection_pattern: false,
+                    point_control_role: UiaControlRole::TextOrContent,
+                    ..Default::default()
+                },
+            ),
+            PassiveSelectionOutcome::UnverifiedAllowTrigger
+        );
+    }
+
+    #[test]
+    fn clipboard_capture_aborts_without_ctrl_c_when_snapshot_is_incomplete_or_oversized() {
+        // Simulates a >16 MiB 1440p/4K screenshot on the clipboard (`snapshot_complete == false`,
+        // `unicode_text == None`). `capture_via_clipboard_with` must abort immediately without
+        // sending `Ctrl+C` so the user's screenshot survives intact.
+        let large_screenshot_dib = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut oversized_cb = FakeClipboard {
+            seq: 42,
+            formats: vec![ClipboardFormatItem {
+                format: 8, // CF_DIB
+                data: large_screenshot_dib.clone(),
+            }],
+            snapshot_complete: false,
+            copy_calls: 0,
+            file_drop: false,
+            unicode_text: None,
+            on_copy: Some(Box::new(|seq, formats, file_drop, unicode_text| {
+                *seq += 1;
+                *formats = vec![ClipboardFormatItem {
+                    format: 13,
+                    data: b"clobbered screenshot!".to_vec(),
+                }];
+                *file_drop = false;
+                *unicode_text = Some("clobbered screenshot!".to_string());
+            })),
+        };
+
+        let res = capture_via_clipboard_with(&mut oversized_cb);
+        assert_eq!(
+            res, None,
+            "incomplete/oversized clipboard snapshot must abort clipboard fallback"
+        );
+        assert_eq!(
+            oversized_cb.copy_calls, 0,
+            "send_ctrl_c must not be called when clipboard snapshot is incomplete"
+        );
+        assert_eq!(
+            oversized_cb.formats,
+            vec![ClipboardFormatItem {
+                format: 8,
+                data: large_screenshot_dib
+            }],
+            "user's large screenshot must survive untouched when snapshot is incomplete"
         );
     }
 

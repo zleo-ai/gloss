@@ -227,7 +227,11 @@ fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
             std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
         }
     }
-    let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化配置失败: {e}"))?;
+    let mut normalized = cfg.clone();
+    normalized.selection_excluded_languages =
+        normalize_excluded_languages(&cfg.selection_excluded_languages);
+    let json =
+        serde_json::to_string_pretty(&normalized).map_err(|e| format!("序列化配置失败: {e}"))?;
     std::fs::write(path, json).map_err(|e| format!("写入配置文件失败: {e}"))
 }
 
@@ -330,6 +334,10 @@ pub fn normalize_excluded_languages(list: &[String]) -> Vec<String> {
 
 /// Deterministically detects the primary language (`"zh"`, `"en"`, `"ja"`, `"ko"`, or `"other"`)
 /// of selected source text, returning `None` when the text contains no alphabetic or CJK characters.
+///
+/// Note: Pure kanji phrases containing zero Hiragana/Katakana (e.g. `"東京都"`) share codepoints
+/// with Han ideographs and classify as `"zh"`; any Japanese text containing Hiragana or Katakana
+/// (within up to 12 kanji per kana) classifies as `"ja"`.
 pub fn detect_source_lang(text: &str) -> Option<&'static str> {
     let mut han: usize = 0;
     let mut kana: usize = 0;
@@ -844,5 +852,38 @@ mod tests {
                 "ko".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn empty_and_whitespace_excluded_languages_normalize_and_persist_empty_on_save() {
+        assert!(normalize_excluded_languages(&[]).is_empty());
+        assert!(normalize_excluded_languages(&["   ".to_string(), "\t\n".to_string()]).is_empty());
+
+        let dir =
+            std::env::temp_dir().join(format!("gloss_cfg_empty_excl_{}", uuid::Uuid::new_v4()));
+        let ws_file = dir.join("whitespace_excl.json");
+        let empty_file = dir.join("explicit_empty_excl.json");
+
+        // Saving whitespace-only entries via `save_config_to` must normalize and persist `[]`.
+        let mut cfg_ws = AppConfig::default();
+        cfg_ws.selection_excluded_languages = vec!["   ".to_string()];
+        save_config_to(&ws_file, &cfg_ws).expect("save whitespace excluded langs");
+        let loaded_ws = load_config_from(&ws_file);
+        assert!(
+            loaded_ws.selection_excluded_languages.is_empty(),
+            "whitespace-only excluded languages must normalize and reload as empty Vec"
+        );
+
+        // Saving explicit `[]` must persist `[]` across disk reload (never snapping back to `["zh"]`).
+        let mut cfg_empty = AppConfig::default();
+        cfg_empty.selection_excluded_languages = Vec::new();
+        save_config_to(&empty_file, &cfg_empty).expect("save empty excluded langs");
+        let loaded_empty = load_config_from(&empty_file);
+        assert!(
+            loaded_empty.selection_excluded_languages.is_empty(),
+            "explicit empty selection_excluded_languages must survive save -> load roundtrip"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

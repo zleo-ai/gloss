@@ -537,6 +537,22 @@ pub fn should_show_selection_trigger(selected_text: &str, cfg: &AppConfig) -> bo
         && !is_selection_language_excluded(selected_text, &cfg.selection_excluded_languages)
 }
 
+pub fn should_show_passive_trigger(
+    outcome: &selection::PassiveSelectionOutcome,
+    cfg: &AppConfig,
+) -> bool {
+    if !cfg.mouse_selection_enabled {
+        return false;
+    }
+    match outcome {
+        selection::PassiveSelectionOutcome::Suppress => false,
+        selection::PassiveSelectionOutcome::VerifiedText(text) => {
+            should_show_selection_trigger(text, cfg)
+        }
+        selection::PassiveSelectionOutcome::UnverifiedAllowTrigger => true,
+    }
+}
+
 async fn run_selection_translate_flow(
     app: AppHandle,
     from_trigger_pill: bool,
@@ -1045,21 +1061,26 @@ pub fn run() {
             let app_for_dismiss = app.handle().clone();
             selection::start_mouse_selection_watcher(
                 mouse_enabled,
-                Box::new(move |x, y, selected_text| {
+                Box::new(move |x, y, outcome| {
                     let allow = app_for_select
                         .try_state::<AppState>()
                         .and_then(|st| {
                             st.config
                                 .read()
                                 .ok()
-                                .map(|cfg| should_show_selection_trigger(&selected_text, &cfg))
+                                .map(|cfg| should_show_passive_trigger(&outcome, &cfg))
                         })
                         .unwrap_or(false);
 
                     if allow {
+                        let cached_text = match outcome {
+                            selection::PassiveSelectionOutcome::VerifiedText(text) => Some(text),
+                            selection::PassiveSelectionOutcome::Suppress
+                            | selection::PassiveSelectionOutcome::UnverifiedAllowTrigger => None,
+                        };
                         if let Some(st) = app_for_select.try_state::<AppState>() {
                             if let Ok(mut pending) = st.pending_trigger_text.lock() {
-                                *pending = Some(selected_text);
+                                *pending = cached_text;
                             }
                         }
                         show_trigger_near(&app_for_select, x, y);
@@ -1174,6 +1195,27 @@ mod tests {
         ));
         assert!(should_show_selection_trigger("日本語のテスト", &cfg));
         assert!(should_show_selection_trigger("한국어 번역 테스트", &cfg));
+
+        // Passive outcome gate: Suppress -> false, VerifiedText("zh") -> false,
+        // VerifiedText("en") -> true, UnverifiedAllowTrigger -> true (deferred until click).
+        assert!(!should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::Suppress,
+            &cfg
+        ));
+        assert!(!should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::VerifiedText("在资源管理器打开 Gloss".to_string()),
+            &cfg
+        ));
+        assert!(should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::VerifiedText(
+                "Serendipity is finding something valuable.".to_string()
+            ),
+            &cfg
+        ));
+        assert!(should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::UnverifiedAllowTrigger,
+            &cfg
+        ));
 
         // Manual shortcut / direct translation payload is NOT affected by `selection_excluded_languages`.
         let (manual_text, auto_translate) =
