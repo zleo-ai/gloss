@@ -3,7 +3,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   DEFAULT_CONFIG,
   DEFAULT_ENABLED_CHANNELS,
+  DEFAULT_SELECTION_EXCLUDED_LANGUAGES,
   getEffectiveChannels,
+  normalizeExcludedLanguages,
   resolveChannelMeta,
   type AppConfig,
   type ChunkEventPayload,
@@ -28,6 +30,7 @@ const previewListeners = new Map<string, Set<PreviewListener<unknown>>>();
 let previewConfig: AppConfig = {
   ...DEFAULT_CONFIG,
   enabled_channels: [...DEFAULT_ENABLED_CHANNELS],
+  selection_excluded_languages: [...DEFAULT_SELECTION_EXCLUDED_LANGUAGES],
 };
 let previewHistory: HistoryRecord[] = [];
 
@@ -43,6 +46,9 @@ function normalizeLoadedConfig(loaded: Partial<AppConfig>): AppConfig {
   if (!Array.isArray(merged.enabled_channels) || merged.enabled_channels.length === 0) {
     merged.enabled_channels = [...DEFAULT_ENABLED_CHANNELS];
   }
+  merged.selection_excluded_languages = Array.isArray(loaded.selection_excluded_languages)
+    ? normalizeExcludedLanguages(loaded.selection_excluded_languages)
+    : [...DEFAULT_SELECTION_EXCLUDED_LANGUAGES];
   return merged;
 }
 
@@ -75,6 +81,7 @@ export async function getConfig(): Promise<AppConfig> {
     return {
       ...previewConfig,
       enabled_channels: [...previewConfig.enabled_channels],
+      selection_excluded_languages: [...previewConfig.selection_excluded_languages],
     };
   }
   const loaded = await invoke<Partial<AppConfig>>("get_config");
@@ -86,10 +93,14 @@ export async function saveConfig(config: AppConfig): Promise<AppConfig> {
     previewConfig = {
       ...config,
       enabled_channels: [...getEffectiveChannels(config)],
+      selection_excluded_languages: normalizeExcludedLanguages(
+        config.selection_excluded_languages
+      ),
     };
     return {
       ...previewConfig,
       enabled_channels: [...previewConfig.enabled_channels],
+      selection_excluded_languages: [...previewConfig.selection_excluded_languages],
     };
   }
   const saved = await invoke<Partial<AppConfig>>("save_config", { config });

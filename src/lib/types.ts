@@ -4,6 +4,8 @@ export type ApiProviderId = Exclude<ProviderId, "google_web">;
 
 export type TargetLang = "auto" | "zh-CN" | "en" | "ja";
 
+export type SelectionExclusionLang = "zh" | "en" | "ja" | "ko";
+
 export type TranslateMode = "translate" | "lookup" | "polish";
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -31,6 +33,7 @@ export interface AppConfig {
   hotkey_translate: string;
   hotkey_toggle: string;
   mouse_selection_enabled: boolean;
+  selection_excluded_languages: string[];
   theme: ThemeMode;
   always_on_top: boolean;
 }
@@ -39,6 +42,50 @@ export const DEFAULT_ENABLED_CHANNELS: string[] = [
   "anthropic:claude-haiku-5-5",
   "google_web:google-web",
 ];
+
+export const DEFAULT_SELECTION_EXCLUDED_LANGUAGES: string[] = ["zh"];
+
+export const SELECTION_EXCLUSION_LANG_OPTIONS: readonly {
+  code: SelectionExclusionLang;
+  label: string;
+}[] = [
+  { code: "zh", label: "中文" },
+  { code: "en", label: "英文" },
+  { code: "ja", label: "日文" },
+  { code: "ko", label: "韩文" },
+] as const;
+
+export function normalizeSelectionLangCode(raw: string): string | null {
+  const lc = raw.trim().toLowerCase();
+  if (!lc) return null;
+  if (
+    lc === "zh" ||
+    lc === "zh-cn" ||
+    lc === "zh-tw" ||
+    lc === "zh-hk" ||
+    lc === "zh-hans" ||
+    lc === "zh-hant"
+  ) {
+    return "zh";
+  }
+  if (lc === "en" || lc === "en-us" || lc === "en-gb") return "en";
+  if (lc === "ja" || lc === "jp" || lc === "ja-jp") return "ja";
+  if (lc === "ko" || lc === "kr" || lc === "ko-kr") return "ko";
+  return lc;
+}
+
+export function normalizeExcludedLanguages(list: readonly string[] | undefined | null): string[] {
+  if (!Array.isArray(list)) return [...DEFAULT_SELECTION_EXCLUDED_LANGUAGES];
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const code = normalizeSelectionLangCode(item);
+    if (code && !out.includes(code)) {
+      out.push(code);
+    }
+  }
+  return out;
+}
 
 export const DEFAULT_CONFIG: AppConfig = {
   provider: "anthropic",
@@ -61,6 +108,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   hotkey_translate: "Alt+D",
   hotkey_toggle: "Alt+T",
   mouse_selection_enabled: true,
+  selection_excluded_languages: [...DEFAULT_SELECTION_EXCLUDED_LANGUAGES],
   theme: "system",
   always_on_top: true,
 };

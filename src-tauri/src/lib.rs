@@ -20,8 +20,8 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::config::{
-    active_model_for, detect_target_lang, load_config, parse_channel_spec,
-    save_config as persist_config, AppConfig,
+    active_model_for, detect_target_lang, is_selection_language_excluded, load_config,
+    normalize_excluded_languages, parse_channel_spec, save_config as persist_config, AppConfig,
 };
 use crate::history::{ChannelEntry, HistoryRecord, HistoryStore};
 use crate::providers::{stream_translate, test_provider_connection, TranslateInput};
@@ -91,6 +91,7 @@ pub struct AppState {
     next_gen: AtomicU64,
     trigger_timer: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     trigger_gen: Arc<AtomicU64>,
+    pending_trigger_text: Mutex<Option<String>>,
     hotkeys: Mutex<RegisteredHotkeys>,
 }
 
@@ -113,6 +114,7 @@ impl AppState {
             next_gen: AtomicU64::new(0),
             trigger_timer: Mutex::new(None),
             trigger_gen: Arc::new(AtomicU64::new(0)),
+            pending_trigger_text: Mutex::new(None),
             hotkeys: Mutex::new(RegisteredHotkeys::default()),
         }
     }
@@ -402,6 +404,9 @@ fn hide_trigger_win32_and_tauri(win: &WebviewWindow) {
 fn cancel_and_hide_trigger(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.trigger_gen.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut pending) = state.pending_trigger_text.lock() {
+            *pending = None;
+        }
         if let Ok(mut guard) = state.trigger_timer.lock() {
             if let Some(handle) = guard.take() {
                 handle.abort();
@@ -444,6 +449,11 @@ fn show_trigger_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
         let timer_handle = tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(TRIGGER_AUTO_HIDE_MS)).await;
             if gen_ref.load(Ordering::SeqCst) == gen_id {
+                if let Some(st) = app_clone.try_state::<AppState>() {
+                    if let Ok(mut pending) = st.pending_trigger_text.lock() {
+                        *pending = None;
+                    }
+                }
                 if let Some(win) = app_clone.get_webview_window(TRIGGER_WINDOW_LABEL) {
                     hide_trigger_win32_and_tauri(&win);
                 }
@@ -458,7 +468,11 @@ fn show_trigger_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
     }
 }
 
-fn position_and_show_main_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) -> Result<(), String> {
+fn position_and_show_main_near(
+    app: &AppHandle,
+    cursor_x: i32,
+    cursor_y: i32,
+) -> Result<(), String> {
     let main_win = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "Main window not found".to_string())?;
@@ -510,20 +524,64 @@ fn open_settings_view(app: &AppHandle) {
     let _ = app.emit("gloss://open-settings", EmptyPayload {});
 }
 
-async fn run_selection_translate_flow(app: AppHandle) -> Result<(), String> {
+fn resolve_selection_payload(captured: Option<String>) -> (String, bool) {
+    match captured {
+        Some(t) if !t.trim().is_empty() => (t, true),
+        _ => (String::new(), false),
+    }
+}
+
+pub fn should_show_selection_trigger(selected_text: &str, cfg: &AppConfig) -> bool {
+    cfg.mouse_selection_enabled
+        && !selected_text.trim().is_empty()
+        && !is_selection_language_excluded(selected_text, &cfg.selection_excluded_languages)
+}
+
+pub fn should_show_passive_trigger(
+    outcome: &selection::PassiveSelectionOutcome,
+    cfg: &AppConfig,
+) -> bool {
+    if !cfg.mouse_selection_enabled {
+        return false;
+    }
+    match outcome {
+        selection::PassiveSelectionOutcome::Suppress => false,
+        selection::PassiveSelectionOutcome::VerifiedText(text) => {
+            should_show_selection_trigger(text, cfg)
+        }
+        selection::PassiveSelectionOutcome::UnverifiedAllowTrigger => true,
+    }
+}
+
+async fn run_selection_translate_flow(
+    app: AppHandle,
+    from_trigger_pill: bool,
+) -> Result<(), String> {
+    let pre_captured = if from_trigger_pill {
+        app.try_state::<AppState>().and_then(|st| {
+            st.pending_trigger_text
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take())
+                .filter(|s| !s.trim().is_empty())
+        })
+    } else {
+        None
+    };
+
     cancel_and_hide_trigger(&app);
     let (cursor_x, cursor_y) = selection::get_cursor_pos();
 
-    let captured = tauri::async_runtime::spawn_blocking(selection::capture_selected_text)
-        .await
-        .map_err(|e| format!("Selection capture task failed: {e}"))?;
+    let captured = match pre_captured {
+        Some(text) => Some(text),
+        None => tauri::async_runtime::spawn_blocking(selection::capture_selected_text)
+            .await
+            .map_err(|e| format!("Selection capture task failed: {e}"))?,
+    };
 
     position_and_show_main_near(&app, cursor_x, cursor_y)?;
 
-    let (text, auto_translate) = match captured {
-        Some(t) if !t.trim().is_empty() => (t, true),
-        _ => (String::new(), false),
-    };
+    let (text, auto_translate) = resolve_selection_payload(captured);
 
     app.emit(
         "gloss://selection",
@@ -573,7 +631,7 @@ fn apply_global_shortcuts(
             if event.state() == ShortcutState::Pressed {
                 let handle = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = run_selection_translate_flow(handle).await;
+                    let _ = run_selection_translate_flow(handle, false).await;
                 });
             }
         }) {
@@ -620,7 +678,10 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 Gloss", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&show_hide_item, &settings_item, &separator, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&show_hide_item, &settings_item, &separator, &quit_item],
+    )?;
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
     TrayIconBuilder::with_id("gloss-tray")
@@ -662,8 +723,11 @@ fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
 fn save_config(
     app: AppHandle,
     state: State<'_, AppState>,
-    config: AppConfig,
+    mut config: AppConfig,
 ) -> Result<AppConfig, String> {
+    config.selection_excluded_languages =
+        normalize_excluded_languages(&config.selection_excluded_languages);
+
     let (prev_cfg_translate, prev_cfg_toggle) = {
         let guard = state
             .config
@@ -699,7 +763,18 @@ fn save_config(
     state
         .mouse_enabled
         .store(config.mouse_selection_enabled, Ordering::Relaxed);
-    if !config.mouse_selection_enabled {
+    let should_hide_active_trigger = !config.mouse_selection_enabled
+        || state
+            .pending_trigger_text
+            .lock()
+            .ok()
+            .and_then(|guard| {
+                guard
+                    .as_ref()
+                    .map(|t| !should_show_selection_trigger(t, &config))
+            })
+            .unwrap_or(false);
+    if should_hide_active_trigger {
         cancel_and_hide_trigger(&app);
     }
 
@@ -890,7 +965,7 @@ fn clear_history(state: State<'_, AppState>, keep_pinned: Option<bool>) -> Resul
 
 #[tauri::command]
 async fn trigger_selection_translate(app: AppHandle) -> Result<(), String> {
-    run_selection_translate_flow(app).await
+    run_selection_translate_flow(app, true).await
 }
 
 #[tauri::command]
@@ -986,8 +1061,34 @@ pub fn run() {
             let app_for_dismiss = app.handle().clone();
             selection::start_mouse_selection_watcher(
                 mouse_enabled,
-                Box::new(move |x, y| {
-                    show_trigger_near(&app_for_select, x, y);
+                Box::new(move |x, y, outcome| {
+                    let allow = app_for_select
+                        .try_state::<AppState>()
+                        .and_then(|st| {
+                            st.config
+                                .read()
+                                .ok()
+                                .map(|cfg| should_show_passive_trigger(&outcome, &cfg))
+                        })
+                        .unwrap_or(false);
+
+                    if allow {
+                        let cached_text = match outcome {
+                            selection::PassiveSelectionOutcome::VerifiedText(text) => Some(text),
+                            selection::PassiveSelectionOutcome::Suppress
+                            | selection::PassiveSelectionOutcome::UnverifiedAllowTrigger => None,
+                        };
+                        if let Some(st) = app_for_select.try_state::<AppState>() {
+                            if let Ok(mut pending) = st.pending_trigger_text.lock() {
+                                *pending = cached_text;
+                            }
+                        }
+                        show_trigger_near(&app_for_select, x, y);
+                    } else if let Some(st) = app_for_select.try_state::<AppState>() {
+                        if let Ok(mut pending) = st.pending_trigger_text.lock() {
+                            *pending = None;
+                        }
+                    }
                 }),
                 Box::new(move || {
                     cancel_and_hide_trigger(&app_for_dismiss);
@@ -1029,7 +1130,12 @@ mod tests {
             "anthropic:claude-haiku-5-5".to_string(),
             "   ".to_string(),
         ];
-        let out = resolve_channels(&cfg, Some(&explicit), Some("gemini"), Some("gemini-4-hydrogen"));
+        let out = resolve_channels(
+            &cfg,
+            Some(&explicit),
+            Some("gemini"),
+            Some("gemini-4-hydrogen"),
+        );
         assert_eq!(
             out,
             vec![
@@ -1044,7 +1150,8 @@ mod tests {
         let mut cfg = AppConfig::default();
 
         // Provider override takes precedence when channels is None or empty.
-        let via_provider = resolve_channels(&cfg, Some(&[]), Some("gemini"), Some("gemini-4-hydrogen"));
+        let via_provider =
+            resolve_channels(&cfg, Some(&[]), Some("gemini"), Some("gemini-4-hydrogen"));
         assert_eq!(via_provider, vec!["gemini:gemini-4-hydrogen".to_string()]);
 
         // Enabled channels used when neither channels nor provider is given.
@@ -1067,5 +1174,75 @@ mod tests {
         cfg.anthropic_model = "claude-haiku-5-5".to_string();
         let via_primary = resolve_channels(&cfg, None, None, None);
         assert_eq!(via_primary, vec!["anthropic:claude-haiku-5-5".to_string()]);
+    }
+
+    #[test]
+    fn floating_trigger_gate_suppresses_excluded_languages_without_blocking_manual_translate() {
+        let mut cfg = AppConfig::default();
+
+        // Empty / whitespace selection never shows floating trigger.
+        assert!(!should_show_selection_trigger("", &cfg));
+        assert!(!should_show_selection_trigger("   \n\t ", &cfg));
+
+        // Default config excludes Chinese (`["zh"]`): Chinese suppressed, English/Japanese/Korean shown.
+        assert!(!should_show_selection_trigger(
+            "在资源管理器打开 Gloss",
+            &cfg
+        ));
+        assert!(should_show_selection_trigger(
+            "Serendipity is finding something valuable.",
+            &cfg
+        ));
+        assert!(should_show_selection_trigger("日本語のテスト", &cfg));
+        assert!(should_show_selection_trigger("한국어 번역 테스트", &cfg));
+
+        // Passive outcome gate: Suppress -> false, VerifiedText("zh") -> false,
+        // VerifiedText("en") -> true, UnverifiedAllowTrigger -> true (deferred until click).
+        assert!(!should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::Suppress,
+            &cfg
+        ));
+        assert!(!should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::VerifiedText("在资源管理器打开 Gloss".to_string()),
+            &cfg
+        ));
+        assert!(should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::VerifiedText(
+                "Serendipity is finding something valuable.".to_string()
+            ),
+            &cfg
+        ));
+        assert!(should_show_passive_trigger(
+            &selection::PassiveSelectionOutcome::UnverifiedAllowTrigger,
+            &cfg
+        ));
+
+        // Manual shortcut / direct translation payload is NOT affected by `selection_excluded_languages`.
+        let (manual_text, auto_translate) =
+            resolve_selection_payload(Some("在资源管理器打开 Gloss".to_string()));
+        assert_eq!(manual_text, "在资源管理器打开 Gloss");
+        assert!(auto_translate);
+
+        // Live update: empty exclusion list `[]` shows floating trigger for Chinese too.
+        cfg.selection_excluded_languages.clear();
+        assert!(should_show_selection_trigger(
+            "在资源管理器打开 Gloss",
+            &cfg
+        ));
+
+        // Live update: excluding `["en"]` suppresses English while showing Chinese.
+        cfg.selection_excluded_languages = vec!["en".to_string()];
+        assert!(!should_show_selection_trigger("Rust ownership model", &cfg));
+        assert!(should_show_selection_trigger(
+            "在资源管理器打开 Gloss",
+            &cfg
+        ));
+
+        // Master switch `mouse_selection_enabled = false` always suppresses floating trigger.
+        cfg.mouse_selection_enabled = false;
+        assert!(!should_show_selection_trigger(
+            "在资源管理器打开 Gloss",
+            &cfg
+        ));
     }
 }
