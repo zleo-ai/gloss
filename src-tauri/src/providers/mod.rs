@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::config::{active_model_for, detect_target_lang, AppConfig};
 
 pub mod anthropic;
+pub mod deepseek;
 pub mod gemini;
 pub mod google_web;
 pub mod openai_compat;
@@ -177,6 +178,7 @@ fn normalize_provider_name(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" => "anthropic".to_string(),
         "gemini" => "gemini".to_string(),
+        "deepseek" => "deepseek".to_string(),
         "google_web" | "google" => "google_web".to_string(),
         "openai_compat" | "openai" => "openai_compat".to_string(),
         other => other.to_string(),
@@ -281,6 +283,18 @@ where
                 }
                 "gemini" => {
                     gemini::stream_generate_content(
+                        client,
+                        cfg,
+                        &model,
+                        &system_prompt,
+                        &user_text,
+                        image,
+                        &mut emit,
+                    )
+                    .await?;
+                }
+                "deepseek" => {
+                    deepseek::stream_chat_completions(
                         client,
                         cfg,
                         &model,
